@@ -35,7 +35,7 @@ static class Paths
         SQLitePCL.Batteries_V2.Init();
     }
 }
-class Skin
+partial class Skin
 {
     public string Name { get; set; } = "我的造型";
     public Dictionary<int, string> Files { get; set; } = new();
@@ -52,8 +52,12 @@ class Skin
     public bool Shadow { get; set; } = true;
     public bool Glow { get; set; }
 }
-class Options
+partial class Options
 {
+    public int TimeoutSeconds {get;set;}=12;
+    public int Fallback {get;set;}
+    public bool AllowFallback {get;set;}
+    public bool UseCache {get;set;}=true;
     public int? X { get; set; }
     public int? Y { get; set; }
     public bool Topmost { get; set; } = true;
@@ -73,7 +77,23 @@ class Options
     public Skin Basic { get; set; } = new();
     public List<Skin> Custom { get; set; } = new();
     [System.Text.Json.Serialization.JsonIgnore]
-    public Skin Skin => Selected >= 8 && Selected - 8 < Custom.Count ? Custom[Selected - 8] : Basic;
+    public Skin Skin => At(Selected);
+    public int Schema {get;set;}=2;
+    public List<Skin> Builtins {get;set;}=Artwork.Names.Select(n=>new Skin{Name=n}).ToList();
+    public double RotateMinutes {get;set;}
+    public Skin At(int id)=>id<16?Builtins[id]:Custom[id-16];
+    public void Migrate(bool legacy){
+        if(legacy){
+            if(Selected>=8)Selected+=8;
+            foreach(var b in Builtins) {b.Shape=Basic.Shape;b.Outline=Basic.Outline;b.Thickness=Basic.Thickness;b.Shadow=Basic.Shadow;b.Glow=Basic.Glow;}
+        }
+        if(Builtins.Count!=16)throw new InvalidDataException();
+        if(Selected<0||Selected>=16+Custom.Count)Selected=0;
+        Schema=2;
+    }
+    public void Randomize(){
+        int next=Random.Shared.Next(15+Custom.Count);Selected=next>=Selected?next+1:next;
+    }
     public double Width { get; set; } = 416;
     public double Font { get; set; } = 17;
     public bool Pin { get; set; }
@@ -97,8 +117,9 @@ class Options
         if (!File.Exists(PathName)) return new();
         try
         {
-            var o = JsonSerializer.Deserialize<Options>(File.ReadAllText(PathName)) ?? new();
-            if (o.Selected < 0 || o.Selected >= 8 + o.Custom.Count) o.Selected = 0;
+            string json=File.ReadAllText(PathName);
+            var o=JsonSerializer.Deserialize<Options>(json)??new();
+            using var doc=JsonDocument.Parse(json);o.Migrate(!doc.RootElement.TryGetProperty("Schema",out _));
             o.Size = Math.Clamp(o.Size, 32, 200); o.Alpha = Math.Clamp(o.Alpha, 10, 100);
             return o;
         }
@@ -140,6 +161,18 @@ class Archive : IDisposable
         while (r.Read()) items.Add(new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetBoolean(6)));
         return items;
     }
+    public void Merge(Entry[] entries,Action commit){
+        using var tx=db.BeginTransaction();
+        using var c=Cmd("INSERT INTO items(stamp,src,dst,original,result,star) SELECT $p0,$p1,$p2,$p3,$p4,$p5 WHERE NOT EXISTS (SELECT 1 FROM items WHERE stamp=$p0 AND original=$p3 AND result=$p4)");
+        c.Transaction=tx;
+        using var promote=Cmd("UPDATE items SET star=1 WHERE stamp=$p0 AND original=$p1 AND result=$p2");promote.Transaction=tx;
+        foreach(var e in entries.Reverse()){
+            c.Parameters.Clear();int i=0;
+            foreach(var v in new object[]{e.Time,e.From,e.To,e.Input,e.Output,e.Star})c.Parameters.AddWithValue("$p"+i++,v);
+            if(c.ExecuteNonQuery()==0&&e.Star){promote.Parameters.Clear();promote.Parameters.AddWithValue("$p0",e.Time);promote.Parameters.AddWithValue("$p1",e.Input);promote.Parameters.AddWithValue("$p2",e.Output);promote.ExecuteNonQuery();}
+        }
+        commit();tx.Commit();
+    }
     public void Dispose() => db.Dispose();
 }
 
@@ -170,7 +203,7 @@ static class Languages
     public static string Guess(string s) => Regex.IsMatch(s, "[ぁ-ヿ]") ? "ja" : Regex.IsMatch(s, "[가-힣]") ? "ko" : Regex.IsMatch(s, "[一-鿿]") ? "zh-TW" : Regex.IsMatch(s, "[а-яА-Я]") ? "ru" : Regex.IsMatch(s, "[¿¡ñ]") ? "es" : Regex.IsMatch(s, "[ßöä]") ? "de" : Regex.IsMatch(s, "[êèçà]") ? "fr" : "en";
     public static string Normal(string s) => s switch { "zh" or "zh-Hans" => "zh-CN", "zh-Hant" => "zh-TW", _ => s };
 }
-record Result(string Text, string Code);
+record Result(string Text, string Code,bool Backup=false);
 interface ITranslator { Task<Result> Translate(string text, string from, string to, CancellationToken ct); }
 class Google(HttpClient http) : ITranslator
 {
@@ -200,10 +233,38 @@ class Azure(HttpClient http, Options o) : ITranslator
 }
 class Translation
 {
-    static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(14) };
+    static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
+    static readonly Dictionary<(int,string,string,string), (long time,Result result)> cache=new();
+    public static void Clear()=>cache.Clear();
+    public static bool Temporary(Exception ex)=>ex is OperationCanceledException or HttpRequestException {StatusCode:null or System.Net.HttpStatusCode.RequestTimeout or System.Net.HttpStatusCode.TooManyRequests} || ex is HttpRequestException h&&(int?)h.StatusCode>=500;
+    static async Task<Result> Fetch(Options o,int provider,ITranslator engine,string text,string from,string to,CancellationToken ct){
+        var key=(provider,text,from,to);
+        if(o.UseCache&&cache.TryGetValue(key,out var value)&&Environment.TickCount64-value.time<600000)return value.result;
+        for(int attempt=0;;attempt++){
+            ct.ThrowIfCancellationRequested();
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(o.TimeoutSeconds));
+            try{
+                var r=await engine.Translate(text,from,to,timeout.Token).WaitAsync(timeout.Token);
+                ct.ThrowIfCancellationRequested();
+                if(string.IsNullOrWhiteSpace(r.Text))throw new InvalidDataException();
+                if(o.UseCache){
+                    if(cache.Count>=160)cache.Remove(cache.MinBy(x=>x.Value.time).Key);
+                    cache[key]=(Environment.TickCount64,r);
+                }
+                return r;
+            }catch(Exception e)when(!ct.IsCancellationRequested&&Temporary(e)&&attempt<2){
+                await Task.Delay(300*(1<<attempt),ct);
+            }
+        }
+    }
     public static async Task<Result> Run(Options o, string text, string from, string to, CancellationToken token, ITranslator? engine = null)
     {
-        engine ??= o.Engine == 1 ? new Azure(Client, o) : new Google(Client);
+        int primary=o.Engine,provider=primary;
+        int alternate=o.AllowFallback?o.Fallback-1:-1;
+        bool custom=engine!=null;
+        ITranslator Make(int p)=>p==1?new Azure(Client,o):new Google(Client);
+        engine??=Make(provider);
         var output = new StringBuilder(); string detected = from;
         foreach (var line in Regex.Split(text, @"(\r\n|\r|\n)"))
         {
@@ -220,14 +281,19 @@ class Translation
                 }
                 var chunk = line.Substring(i, n); i += n;
                 if (string.IsNullOrWhiteSpace(chunk)) { output.Append(chunk); continue; }
-                var result = await engine.Translate(chunk, from, to, token);
+                Result result;
+                try{result=await Fetch(o,custom?-1:provider,engine,chunk,from,to,token);}
+                catch(Exception e)when(!custom&&Temporary(e)&&!token.IsCancellationRequested&&provider==primary&&alternate>=0&&alternate!=primary&&o.AllowFallback&&o.Fallback==alternate+1&&o.Engine==primary){
+                    engine=Make(provider=alternate);
+                    result=await Fetch(o,provider,engine,chunk,from,to,token);
+                }
                 if (string.IsNullOrWhiteSpace(result.Text)) throw new InvalidDataException();
                 if (detected == "auto") detected = result.Code;
                 output.Append(result.Text);
                 if (i < line.Length && chunk.EndsWith(' ') && !result.Text.EndsWith(' ')) output.Append(' ');
             }
         }
-        return new(output.ToString(), detected);
+        return new(output.ToString(), detected,provider!=primary);
     }
     public static string Error(Exception e) => e switch
     {
@@ -240,4 +306,3 @@ class Translation
         _ => "服務回應異常，請稍後重試或切換服務。"
     };
 }
-

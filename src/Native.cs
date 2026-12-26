@@ -45,17 +45,18 @@ static class Native
             card.UpdateLayout(); var b = Bounds(card); Move(card, Placement(a, work, b.Width, b.Height));
         }
     }
-    public static void Glass(Window w)
+    public static void Glass(Window w,Options? o=null)
     {
         // Use an accent blur where the compositor supports transparent windows.
         nint ptr = Marshal.AllocHGlobal(16);
         try
         {
-            Marshal.Copy(new int[] { 3, 0, 0, 0 }, 0, ptr, 4);
+            Marshal.Copy(new int[] { o?.Glass==false?0:3, 0, 0, 0 }, 0, ptr, 4);
             var data = new Composition { Attribute = 19, Data = ptr, Length = 16 };
             if (!SetWindowCompositionAttribute(Handle(w), ref data)) return;
             var b = Bounds(w); double k = VisualTreeHelper.GetDpi(w).DpiScaleX;
-            int r = (int)(32 * k), pad = (int)(12 * k);
+            int r = (int)(2*(o?.Radius??16) * k), pad = (int)(12 * k);
+            if(o?.Bubble==true){SetWindowRgn(Handle(w),0,true);return;}
             nint region = CreateRoundRectRgn(pad, pad, b.Width - pad + 1, b.Height - pad + 1, r, r);
             if (SetWindowRgn(Handle(w), region, true) == 0) DeleteObject(region);
         }
@@ -109,18 +110,27 @@ static class Native
         {
             for (int i = 0; i < 35 && (GetAsyncKeyState(17) < 0 || GetAsyncKeyState(18) < 0 || GetAsyncKeyState(16) < 0 || GetAsyncKeyState(91) < 0); i++) await Task.Delay(30);
             if (GetForegroundWindow() != h || Own(h) || GetAsyncKeyState(18) < 0 || GetAsyncKeyState(16) < 0 || GetAsyncKeyState(91) < 0) return "";
-            uint seq = GetClipboardSequenceNumber();
+            using var guard=new ClipboardGuard();
+            if(!guard.Capture()||guard.Sequence!=GetClipboardSequenceNumber()||GetForegroundWindow()!=h)return "";
+            uint seq=guard.Sequence;
             Forms.SendKeys.SendWait("^c");
             for (int i = 0; i < 18; i++)
             {
                 await Task.Delay(35);
-                if (GetForegroundWindow() != h) return "";
-                if (GetClipboardSequenceNumber() != seq && Clipboard.ContainsText())
-                {
-                    GetWindowThreadProcessId(GetClipboardOwner(), out var copiedBy);
-                    GetWindowThreadProcessId(h, out var source);
-                    if (copiedBy != 0 && copiedBy == source) return Clipboard.GetText();
+                uint copy=GetClipboardSequenceNumber();
+                if(copy==seq)continue;
+                GetWindowThreadProcessId(GetClipboardOwner(),out var copiedBy);
+                GetWindowThreadProcessId(h,out var source);
+                if(copiedBy==0||copiedBy!=source||GetAsyncKeyState(0x43)<0)return "";
+                string text="";
+                try{if(GetForegroundWindow()==h&&Clipboard.ContainsText())text=Clipboard.GetText();}
+                finally{
+                    for(int retry=0;retry<4&&copy==GetClipboardSequenceNumber();retry++){
+                        if(guard.Restore(copy,Handle(Application.Current.MainWindow)))break;
+                        await Task.Delay(15);
+                    }
                 }
+                return text;
             }
         }
         catch { }
@@ -144,13 +154,33 @@ class FloatWindow : Window
     bool pressed, moving, over, near, hidden, autoHidden, held, reading;
     string picked = "";
     public bool Bound;
+    static string LayoutId()=>string.Join("|",Forms.Screen.AllScreens.Select(s=>s.DeviceName+s.Bounds).OrderBy(s=>s));
+    string layoutId=LayoutId();
+    D.Point? beforePeek;
+    bool hideBound;
+    void Unpeek(){
+        if(beforePeek is D.Point pos){beforePeek=null;Native.Move(this,pos);}
+    }
+    void Edge(){
+        if(!o.Peek||over||pressed||near||Card.IsVisible||!IsVisible||VM.State!=Mood.Idle){Unpeek();return;}
+        if(beforePeek!=null||Environment.TickCount64-activity<3500)return;
+        var b=Native.Bounds(this);var a=Native.Work(new(b.Left+b.Width/2,b.Top+b.Height/2));
+        int dx=b.Left==a.Left?-b.Width/2:b.Right==a.Right?b.Width/2:0;
+        int dy=dx!=0?0:b.Top==a.Top?-b.Height/2:b.Bottom==a.Bottom?b.Height/2:0;
+        if(dx==0&&dy==0)return;
+        var target=new D.Rectangle(b.Left+dx,b.Top+dy,b.Width,b.Height);
+        if(Forms.Screen.AllScreens.Any(s=>!s.WorkingArea.Equals(a)&&s.Bounds.IntersectsWith(target)))return;
+        beforePeek=b.Location;Native.Move(this,target.Location);
+    }
+    long bounce;
+    long rotated=Environment.TickCount64;
     bool firstLaunch = true;
     internal Func<Task<string>>? TestSelection;
     public FloatWindow(TranslatorViewModel model, bool test = false)
     {
         VM = model; o = model.O; Ui.Theme(o); Card = new(model) { Settings = Settings };
         Title = "FloatTranslate 漂浮翻譯"; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = false;
-        Background = Ui.Brush("#01000000"); AllowsTransparency = true; Content = Art; Cursor = Cursors.Hand; AllowDrop = true;
+        Background = Ui.Brush("#01000000"); AllowsTransparency = true; Content = new Border { Background = Ui.Brush("#08000000"), AllowDrop = true, Child = Art }; Cursor = Cursors.Hand; AllowDrop = true;
         ToolTip = "拖入文字翻譯 · 左鍵輸入 · 右鍵設定";
         ContextMenu = Menu();
         MouseEnter += (_, _) => { over = true; Wake(); Paint(); };
@@ -160,25 +190,40 @@ class FloatWindow : Window
         {
             if (!pressed || o.Locked) return; var p = Forms.Cursor.Position;
             int x = p.X - start.X, y = p.Y - start.Y; if (!moving && Math.Abs(x) + Math.Abs(y) < 5) return;
-            moving = true; var b = Native.Bounds(this);
+            moving=true;Paint();var b = Native.Bounds(this);
             Native.Move(this, Native.Fit(Native.Work(p), origin.X + x, origin.Y + y, b.Width, b.Height, o.Snap));
         };
         MouseLeftButtonUp += (_, _) =>
         {
             if (!pressed) return; pressed = false; ReleaseMouseCapture();
-            if (moving) { Remember(); if (Card.IsVisible) Native.Beside(this, Card); } else Card.Open(this, true);
+            if(moving){moving=false;Remember();if(Card.IsVisible)Native.Beside(this,Card);}
+            else{bounce=Environment.TickCount64+(long)(310/o.Speed); Card.Open(this,true);Dispatcher.InvokeAsync(async()=>{await Task.Delay((int)(320/o.Speed));Paint();});}
+            Wake();Paint();
         };
-        LostMouseCapture += (_, _) => pressed = false;
-        DragEnter += Drag; DragOver += Drag; DragLeave += (_, _) => { near = false; Paint(); };
-        Drop += (_, e) => { near = false; Paint(); e.Handled = true; e.Effects = Accept(e.Data) ? DragDropEffects.Copy : DragDropEffects.None; };
+        LostMouseCapture+=(_,_)=>{if(pressed){pressed=moving=false;Paint();}};
+        PreviewDragEnter += Drag;
+        PreviewDragOver += Drag;
+        PreviewDragLeave += (_, _) => { near = false; Paint(); };
+        PreviewDrop += (_, e) =>
+        {
+            near = false;
+            Paint();
+            e.Handled = true;
+            e.Effects = e.AllowedEffects.HasFlag(DragDropEffects.Copy) && Accept(e.Data)
+                ? DragDropEffects.Copy : DragDropEffects.None;
+        };
         var btn = Ui.Btn("翻譯", () => { popup!.Hide(); Submit(picked); picked = ""; }, "text", true);
         popup = new Window { AllowsTransparency = true, Background = Brushes.Transparent, ShowActivated = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Topmost = true, SizeToContent = SizeToContent.WidthAndHeight, Content = btn };
         clicks.Tick += Detect;
         monitor.Tick += (_, _) =>
         {
+            if(o.RotateMinutes>0&&IsVisible&&!pressed&&!near&&Preferences?.IsVisible!=true&&VM.State==Mood.Idle&&Environment.TickCount64-rotated>=60000*o.RotateMinutes){
+                o.Randomize();VM.Apply();rotated=Environment.TickCount64;
+            }
             if (firstLaunch && Environment.TickCount64 - activity > 2800) firstLaunch = false;
             bool full = !firstLaunch && o.Fullscreen && Native.Fullscreen();
             if (full != autoHidden) { autoHidden = full; if (full) { Hide(); Card.Hide(); popup.Hide(); } else if (!hidden) Show(); }
+            if(IsVisible)Paint();Edge();
             if (o.Idle && !over && !near && VM.State == Mood.Idle && Environment.TickCount64 - activity > 6500) Opacity = Math.Max(.10, o.Alpha * .004);
         };
         VM.Render += Paint; VM.SettingsChanged += Apply;
@@ -187,12 +232,13 @@ class FloatWindow : Window
             var handle = Native.Handle(this);
             HwndSource.FromHwnd(handle).AddHook(Hook);
             Bound = Native.Bind(handle, o.Hotkey);
+            hideBound=Native.RegisterHotKey(handle,72,0x4003,0x48);
         };
         Loaded += (_, _) =>
         {
             if (!IsVisible) return;
             RestoreLocation(); Wake();
-            if (!test) { monitor.Start(); if (!Bound) Balloon("快捷鍵已被占用，請至一般設定重新指定。"); }
+            if (!test) { monitor.Start(); if (!hideBound) Balloon("隱藏快捷鍵 Ctrl + Alt + H 已被占用。");if (!Bound) Balloon("快捷鍵已被占用，請至一般設定重新指定。"); }
         };
         if (!test)
         {
@@ -203,26 +249,29 @@ class FloatWindow : Window
             cm.Items.Add("顯示懸浮圖示", null, (_, _) => Reveal()); cm.Items.Add("開啟翻譯", null, (_, _) => { Reveal(); Card.Open(this, true); });
             cm.Items.Add("設定", null, (_, _) => Settings(0)); cm.Items.Add("結束", null, (_, _) => Exit()); tray.ContextMenuStrip = cm;
         }
+        StateChanged+=(_,_)=>{if(WindowState==WindowState.Minimized&&o.ToTray)Minimize();};
         Apply();
         Closing += (_, e) => { if (!App.Exiting) { e.Cancel = true; if (o.ToTray) Minimize(); else Dispatcher.InvokeAsync(Exit); } };
     }
-    public void Reveal() { hidden = false; Show(); RestoreLocation(); Wake(); }
-    void Minimize() { hidden = true; Hide(); Card.Hide(); }
+    public void Reveal() { hidden = false; WindowState=WindowState.Normal; Show();tray.Visible=o.Resident; RestoreLocation(); Wake(); }
+    public void Minimize() { Unpeek();hidden = true;tray.Visible=true; Hide(); Card.Hide(); }
     void Balloon(string msg) => tray.ShowBalloonTip(3000, "漂浮翻譯", msg, Forms.ToolTipIcon.Info);
     public void Finish()
     {
-        monitor.Stop(); clicks.Stop(); tray.Visible = false; tray.Dispose(); Native.UnregisterHotKey(Native.Handle(this), 71); VM.Dispose();
+        monitor.Stop(); clicks.Stop(); tray.Visible = false; tray.ContextMenuStrip?.Dispose();tray.Icon?.Dispose();tray.Dispose();Native.UnregisterHotKey(Native.Handle(this),72); Native.UnregisterHotKey(Native.Handle(this), 71); VM.Dispose();
     }
     public void Exit() { App.Exiting = true; Remember(); Finish(); Application.Current.Shutdown(); }
     void Remember()
     {
-        if (IsVisible) { var b = Native.Bounds(this); o.X = b.Left; o.Y = b.Top; }
+        Unpeek();if (IsVisible&&WindowState==WindowState.Normal) { var b = Native.Bounds(this); o.X = b.Left; o.Y = b.Top; o.Positions[layoutId]=[b.Left,b.Top]; }
         try { o.Save(); } catch { Balloon("設定儲存失敗。"); }
     }
     void RestoreLocation()
     {
         var b = Native.Bounds(this); var area = Forms.Screen.PrimaryScreen!.WorkingArea;
+        Unpeek();layoutId=LayoutId();
         int x = o.X ?? area.Right - b.Width - 36, y = o.Y ?? area.Top + area.Height / 2;
+        if(o.Positions.TryGetValue(layoutId,out var pos)&&pos.Length==2){x=pos[0];y=pos[1];}
         Native.Move(this, Native.Fit(Native.Work(new(x + b.Width / 2, y + b.Height / 2)), x, y, b.Width, b.Height));
     }
     public bool Rebind(string key)
@@ -233,6 +282,7 @@ class FloatWindow : Window
     }
     nint Hook(nint h, int msg, nint w, nint l, ref bool handled)
     {
+        if(msg==0x312&&w==72){handled=true;if(hidden)Reveal();else Minimize();}
         if (msg == 0x312 && w == 71) { handled = true; Hotkey(); }
         if (msg == 0x7e) Dispatcher.InvokeAsync(RestoreLocation);
         return 0;
@@ -258,30 +308,73 @@ class FloatWindow : Window
     }
     void Drag(object sender, DragEventArgs e)
     {
-        bool ok = e.Data.GetDataPresent(DataFormats.UnicodeText) || e.Data.GetDataPresent(DataFormats.Text);
+        bool ok = false;
+        try { ok = e.AllowedEffects.HasFlag(DragDropEffects.Copy) && TextFormats.Any(f => e.Data.GetDataPresent(f, false)); }
+        catch (System.Runtime.InteropServices.COMException) { }
         if (near != ok) { near = ok; Wake(); Paint(); }
         e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true;
     }
+    static readonly string[] TextFormats = [DataFormats.UnicodeText, DataFormats.StringFormat, "text/plain;charset=utf-8", "text/plain", DataFormats.Text, DataFormats.Html];
+    internal static string? ReadDrop(IDataObject obj)
+    {
+        foreach (var format in TextFormats)
+        {
+            try
+            {
+                if (!obj.GetDataPresent(format, false)) continue;
+                var value = obj.GetData(format, false);
+                var text = value switch
+                {
+                    string str => str,
+                    MemoryStream ms => Encoding.UTF8.GetString(ms.ToArray()),
+                    byte[] bytes => Encoding.UTF8.GetString(bytes),
+                    _ => null
+                };
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                text = text.TrimEnd('\0');
+                if (format == DataFormats.Html)
+                {
+                    const string start = "<!--StartFragment-->";
+                    int i = text.IndexOf(start, StringComparison.OrdinalIgnoreCase);
+                    if (i < 0) continue;
+                    i += start.Length;
+                    int j = text.IndexOf("<!--EndFragment-->", i, StringComparison.OrdinalIgnoreCase);
+                    if (j <= i) continue;
+                    var fragment = text[i..j];
+                    var visible = System.Text.RegularExpressions.Regex.Replace(fragment, @"<[^>]*>", " ",
+                        System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+                    text = System.Net.WebUtility.HtmlDecode(visible).Trim();
+                }
+                if (!string.IsNullOrWhiteSpace(text)) return text;
+            }
+            catch (Exception ex) when (ex is COMException or IOException or ArgumentException or InvalidOperationException or NotSupportedException) { }
+        }
+        return null;
+    }
     public bool Accept(IDataObject obj)
     {
-        var s = (obj.GetData(DataFormats.UnicodeText) ?? obj.GetData(DataFormats.Text)) as string;
-        if (string.IsNullOrWhiteSpace(s)) return false;
-        Submit(s); return true;
+        // Copy the payload before returning to OLE, then show the card after the drag loop.
+        var text = ReadDrop(obj);
+        if (text == null) return false;
+        Dispatcher.InvokeAsync(() => Submit(text), System.Windows.Threading.DispatcherPriority.Background);
+        return true;
     }
     public void Submit(string s)
     {
         VM.From = o.From; VM.To = o.To; VM.Input = s; Wake(); Card.Open(this, false); _ = VM.Translate();
     }
-    void Wake() { activity = Environment.TickCount64; Opacity = o.Alpha / 100; }
+    void Wake() { Unpeek();activity = Environment.TickCount64; Opacity = o.Alpha / 100; }
     Mood last = (Mood)(-1);
     void Paint()
     {
-        var state = near ? Mood.Drop : VM.State != Mood.Idle ? VM.State : over ? Mood.Hover : Mood.Idle;
-        if (last == state) return; last = state; Wake(); Art.Set(o, state, o.Size);
+        var state=near?Mood.Drop:moving?Mood.Moving:Environment.TickCount64<bounce?Mood.Click:VM.State!=Mood.Idle?VM.State:over?Mood.Hover:o.SleepSeconds>0&&Environment.TickCount64-activity>=1000*o.SleepSeconds?Mood.Sleep:Mood.Idle;
+        if (last == state) return; last = state;if(state!=Mood.Sleep)Wake();Art.Set(o, state, o.Size);
     }
     void Apply()
     {
-        Ui.Theme(o); Topmost = o.Topmost; Width = Height = Math.Ceiling(o.Size * 1.35);
+        ToolTip=(o.Skin.Character==""?o.Skin.Name:o.Skin.Character)+"  ·  拖入文字翻譯，右鍵設定";
+        if(tray.Icon!=null)tray.Visible=o.Resident||hidden;
+        ShowInTaskbar=o.Taskbar;Ui.Theme(o); Topmost = o.Topmost; Width = Height = Math.Ceiling(o.Size * 1.35);
         last = (Mood)(-1); Paint();
         if (o.Popup) clicks.Start(); else { clicks.Stop(); popup.Hide(); picked = ""; }
         if (IsVisible) Dispatcher.InvokeAsync(() => { RestoreLocation(); if (Card.IsVisible) Native.Beside(this, Card); });
@@ -309,4 +402,3 @@ class FloatWindow : Window
         Preferences.Navigate(page); Preferences.Show(); Preferences.WindowState = WindowState.Normal; Preferences.Activate();
     }
 }
-

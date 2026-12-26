@@ -78,7 +78,7 @@ static class Ui
         var row = Row();
         if (icon != "") row.Children.Add(Glyph(icon, primary ? "White" : "Ink"));
         if (text != "") { var l = Label(text, 13); if (primary) l.Foreground = Brushes.White; if (icon != "") l.Margin = new(7, 0, 0, 0); row.Children.Add(l); }
-        var b = new Button { Template = (ControlTemplate)Application.Current.Resources["pill"], Cursor = Cursors.Hand, Padding = new(text == "" ? 8 : 11, 8, text == "" ? 8 : 11, 8), Content = row, ToolTip = tip, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
+        var b = new Button { Template = (ControlTemplate)Application.Current.Resources["pill"], Cursor = Cursors.Hand, Padding = new(text == "" ? 8 : 11, 8, text == "" ? 8 : 11, 8), Content = row, ToolTip = tip??text, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
         b.Res(Control.BackgroundProperty, primary ? "Solid" : "Tint");
         if (!primary && text == "") b.Background = Brushes.Transparent;
         System.Windows.Automation.AutomationProperties.SetName(b, tip ?? text);
@@ -97,7 +97,7 @@ static class Ui
     public static void ShowIf(this UIElement e, bool visible) => e.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
 }
 
-class Card : Window
+partial class Card : Window
 {
     readonly TranslatorViewModel vm;
     readonly TextBox input = Ui.Box("", true), output = Ui.Box("", true);
@@ -115,7 +115,7 @@ class Card : Window
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
         SizeToContent = SizeToContent.Height;
         pin = Ui.Btn("", () => { m.O.Pin = !m.O.Pin; m.Apply(); }, "pin", false, "釘選卡片");
-        var heading = Ui.Label("漂浮翻譯", 16, "Ink", true); heading.Margin = new(9, 0, 0, 0);
+        var heading = caption; heading.Margin = new(9, 0, 0, 0);
         var title = Ui.Line(Ui.Row(Ui.Glyph("text", "Accent"), heading), Ui.Row(pin, Ui.Btn("", () => Settings(0), "gear", false, "設定"), Ui.Btn("", Dismiss, "close", false, "關閉")));
         title.Margin = new(4, 0, 0, 10);
         title.MouseLeftButtonDown += (_, e) => { if (e.LeftButton == MouseButtonState.Pressed) DragMove(); };
@@ -131,31 +131,48 @@ class Card : Window
         swap.HorizontalAlignment = HorizontalAlignment.Center; swap.Res(Control.BackgroundProperty, "Tint");
         var divider = new Border { Height = 1, Margin = new(4, 0, 4, 0) }.Res(Border.BackgroundProperty, "Line");
         var middle = new Grid { Margin = new(0, 3, 0, 3), Children = { divider, swap } };
-        var fields = Ui.Panel(Ui.Stack(Head(true), editor, middle, Head(false), output), 12);
+        headingRow=title;mainFields.Children.Add(Head(true));mainFields.Children.Add(editor);mainFields.Children.Add(middle);
+        resultHead=Head(false);
+        InitStudy();
+        input.SelectionChanged+=(_,_)=>{if(vm.O.Mode==2&&!vm.Voice.Active&&input.SelectionLength>0)wordBox.Text=Study.First(input.SelectedText);};
+        mini=Ui.Btn("",()=>_=vm.Speak(false),"sound",false,"朗讀譯文");
+        fields=Ui.Panel(Ui.Stack(mainFields,resultHead,Ui.Line(output,mini),lesson),12);
+        output.MouseDoubleClick+=(_,_)=>{manual=true;Render();};
         star = Ui.Btn("收藏", m.Favorite, "star");
         go = Ui.Btn("翻譯", () => _ = m.Translate(), "reload", true);
-        var footer = Ui.Line(Ui.Row(star, Ui.Btn("歷史", () => Settings(4), "clock")), go); footer.Margin = new(0, 12, 0, 0);
+        var footer = Ui.Line(Ui.Row(star, Ui.Btn("歷史", () => Settings(4), "clock")), go); bottom=footer;footer.Margin = new(0, 12, 0, 0);
         pause = Ui.Btn("", m.Voice.Pause, "pause", false, "暫停或繼續");
-        loop = Ui.Btn("", () => { m.O.Repeat = !m.O.Repeat; m.Apply(); }, "reload", false, "重複播放");
+        loop = Ui.Btn("", () => { m.O.Repeat = !m.O.Repeat;if(!m.O.Repeat)m.O.Cycles=1; m.Apply(); }, "reload", false, "重複播放");
         audio = Ui.Row(Ui.Label("語音朗讀", 13, "Accent"), pause, Ui.Btn("", m.Voice.Stop, "stop", false, "停止"), loop);
         note.Margin = new(4, 8, 4, 0);
         body = new Border { CornerRadius = new(16), Padding = new(16), BorderThickness = new(1), Margin = new(13), Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 4, Opacity = .24, Color = Colors.Black }, Child = Ui.Stack(title, fields, audio, note, footer) };
         body.Res(Border.BackgroundProperty, "Glass").Res(Border.BorderBrushProperty, "Line");
-        content.Children.Add(body); Content = content;
+        content.Children.Add(body);content.Children.Add(pointer); Content = content;
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Dismiss(); };
         Deactivated += (_, _) => { if (!m.O.Pin && !m.Busy && !m.Voice.Active && !(from.ContextMenu?.IsOpen == true || to.ContextMenu?.IsOpen == true)) Dismiss(); };
+        TextBox? highlighted=null;
+        m.Voice.Highlight+=u=>{
+            if(highlighted!=null){highlighted.Select(0,0);highlighted=null;}
+            if(u?.Original==null)return;
+            highlighted=u.Original.Value?input:output;
+            highlighted.IsInactiveSelectionHighlightEnabled=true;
+            highlighted.SelectionBrush=Ui.Brush("#998164FE");
+            if(u.Start>=highlighted.Text.Length)return;
+            highlighted.Select(u.Start,u.Text.Length);
+            int line=highlighted.GetLineIndexFromCharacterIndex(u.Start);if(line>=0)highlighted.ScrollToLine(line);
+        };
         m.Render += Render;
-        m.Completed += () => { timeout.Stop(); if (m.O.Seconds > 0) { timeout.Interval = TimeSpan.FromSeconds(m.O.Seconds); timeout.Start(); } };
+        m.Completed += () => { manual=false;Render();timeout.Stop(); if (m.O.Seconds > 0) { timeout.Interval = TimeSpan.FromSeconds(m.O.Seconds); timeout.Start(); } };
         timeout.Tick += (_, _) => { if (!IsMouseOver && !m.Voice.Active && !m.O.Pin && !m.Busy) Dismiss(); };
         input.TextChanged += (_, _) => timeout.Stop();
         Closing += (_, e) => { if (!App.Exiting) { e.Cancel = true; Dismiss(); } };
-        SizeChanged += (_, _) => { if (IsVisible) Native.Glass(this); };
-        DpiChanged += (_, _) => Dispatcher.InvokeAsync(() => Native.Glass(this));
+        SizeChanged += (_, _) => { if (IsVisible) Native.Glass(this,vm.O); };
+        DpiChanged += (_, _) => Dispatcher.InvokeAsync(() => Native.Glass(this,vm.O));
         Render();
     }
     Button Lang(bool src)
     {
-        var b = Ui.Btn("", () => { }); var menu = new ContextMenu { PlacementTarget = b, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom }; b.ContextMenu = menu;
+        var b = Ui.Btn("", () => { },"",false,src?"選擇原文語言":"選擇目標語言"); var menu = new ContextMenu { PlacementTarget = b, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom }; b.ContextMenu = menu;
         b.Click += (_, _) =>
         {
             menu.Items.Clear();
@@ -178,7 +195,14 @@ class Card : Window
             catch { vm.Notice = "剪貼簿忙碌，請再試一次。"; }
             Render();
         }
-        return Ui.Line(original ? from : to, Ui.Row(Ui.Btn("", () => _ = vm.Speak(original), "sound", false, original ? "朗讀原文" : "朗讀譯文"), Ui.Btn("", Copy, "copy", false, original ? "複製原文" : "複製譯文")));
+        void Slow(){
+            var b=original?input:output;
+            var match=System.Text.RegularExpressions.Regex.Match(b.Text,@"[\p{L}\p{M}’'-]+");
+            int start=b.SelectionLength>0?b.SelectionStart:match.Index;
+            string word=b.SelectionLength>0?b.SelectedText:match.Value;
+            _=vm.Voice.Play(new Utterance(word,original?(vm.Detected=="auto"?Languages.Guess(word):vm.Detected):vm.To,original,start,true));
+        }
+        return Ui.Line(original ? from : to, Ui.Row(Ui.Btn("",Slow,"play",false,"慢速朗讀反白單字或第一個詞"),Ui.Btn("", () => _ = vm.Speak(original), "sound", false, original ? "朗讀原文" : "朗讀譯文"), Ui.Btn("", Copy, "copy", false, original ? "複製原文" : "複製譯文")));
     }
     void Render()
     {
@@ -194,16 +218,16 @@ class Card : Window
         loop.Content = Ui.Glyph("reload", o.Repeat ? "Accent" : "Muted");
         go.IsEnabled = !vm.Busy; var l = Ui.Label(vm.Output == "" ? "翻譯" : "重新翻譯", 13); l.Foreground = Brushes.White;
         go.Content = Ui.Row(Ui.Glyph("reload", "White"), new Border { Margin = new(7, 0, 0, 0), Child = l });
-        audio.ShowIf(vm.Voice.Active);
+        audio.ShowIf(vm.Voice.Active);LayoutMode();
     }
     public void Open(Window anchor, bool focus)
     {
-        bool fresh = !IsVisible || closing; closing = false;
+        this.anchor=anchor;manual=focus;Render();bool fresh = !IsVisible || closing; closing = false;
         if (!IsVisible) { Opacity = 0; Show(); }
-        UpdateLayout(); Native.Beside(anchor, this);
+        UpdateLayout(); Native.Beside(anchor, this);Tail();
         if (fresh)
         {
-            Native.Glass(this);
+            Native.Glass(this,vm.O);
             BeginAnimation(OpacityProperty, null); Opacity = 1;
             if (vm.O.Motion) BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(155)));
         }
@@ -216,4 +240,3 @@ class Card : Window
         if (closing) { Hide(); closing = false; }
     }
 }
-

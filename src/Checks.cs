@@ -4,7 +4,7 @@ using System.Net.Http;
 using SkiaSharp;
 namespace FloatTranslate;
 
-static class Checks
+static partial class Checks
 {
     static string Report => Paths.FileAt("report.txt");
     static void Log(string s) => File.AppendAllText(Report, s + Environment.NewLine);
@@ -63,21 +63,21 @@ static class Checks
         if (repeat) Check(o.Width == 424 && o.Secret() == "qa-local-only" && m.Archive.Find("Good morning", true).Count > 0, "reopen settings + DPAPI + SQLite favorite from previous process");
         m.Archive.Clear(true); o.Selected = 0; o.Width = 424; o.Encrypt("qa-local-only"); o.Volume = 8; o.Pin = true; o.Save();
         Check(!File.ReadAllText(Paths.FileAt("config/settings.json")).Contains("qa-local-only") && Options.Load().Secret() == "qa-local-only", "DPAPI/JSON roundtrip");
-        var w = new FloatWindow(m, true); w.Show(); await Task.Delay(300);
+        o.Hotkey = "Ctrl+Alt+F9"; var w = new FloatWindow(m, true); w.Show(); await Task.Delay(300);
         Log("DPI  " + VisualTreeHelper.GetDpi(w).PixelsPerInchX + " actual  " + Native.Bounds(w));
         Check(Native.Handle(w) != 0 && w.IsVisible, "WPF floating window");
-        Check(w.Bound, "register Ctrl+Alt+T");
+        Check(w.Bound, "register isolated Ctrl+Alt+F9");
         bool themes = true;
-        for (int i = 0; i < 8; i++)
+        for (int i = 0; i < 16; i++)
         {
             o.Selected = i; w.Art.Set(o, Mood.Idle, 76);
             foreach (Mood mood in Enum.GetValues<Mood>()) w.Art.Set(o, mood, 76);
             themes &= !w.Art.Missing && Artwork.Theme(i).Images[0].PixelWidth >= 300;
         }
-        Check(themes, "8 SVG skins x 7 states");
+        Check(themes, "16 SVG skins x 10 states");
         var name = Artwork.Import(Paths.FileAt("dog.png")); File.Delete(Paths.FileAt("dog.png"));
         var skin = new Skin { Name = "QA", Files = new() { [0] = name } };
-        o.Custom.Clear(); o.Custom.Add(skin); o.Selected = 8; m.Apply();
+        o.Custom.Clear(); o.Custom.Add(skin); o.Selected = 16; m.Apply();
         Check(!w.Art.Missing && File.Exists(Artwork.Local(name)), "custom PNG displayed after deleting original");
         Check(Artwork.Read(Paths.FileAt("dog.jpg")).Images.Length == 1 && Artwork.Read(Paths.FileAt("dog.webp")).Images.Length == 1, "JPEG and WebP decode");
         File.WriteAllText(Paths.FileAt("blocked.svg"), "<svg xmlns='http://www.w3.org/2000/svg'><script>blocked</script></svg>");
@@ -87,20 +87,26 @@ static class Checks
         Check(!w.Art.Missing && w.Art.Frame == 1, "GIF second frame via dispatcher and alternate busy skin");
         o.Selected = 0; m.Apply();
         w.Settings(1); await Task.Delay(300); Snapshot(w.Preferences!, "themes");
-        foreach (int i in new[] { 0, 2, 3, 4, 1 }) { w.Settings(i); await Task.Delay(50); }
-        o.Selected = 8; m.Apply(); w.Settings(1); w.Settings(0); w.Preferences!.Close();
+        foreach (int i in new[] { 0, 2, 3, 4, 5, 1 }) { w.Settings(i); await Task.Delay(50); }
+        o.Selected = 16; m.Apply(); w.Settings(1);
+        w.Preferences!.TestTabs();w.Settings(0); w.Preferences!.Close();
         o.Selected = 0; o.Custom.Clear(); File.Delete(Artwork.Local(name)); File.Delete(Artwork.Local(gif)); m.Apply();
         Check(true, "settings navigation + custom skin editor");
+        var target = w.InputHitTest(new Point(w.ActualWidth/2,w.ActualHeight/2)) as UIElement;
+        Check(target?.AllowDrop == true, $"hit target {target?.GetType().Name} AllowDrop={target?.AllowDrop}");
         var data = new DataObject(DataFormats.UnicodeText, "Good morning\nHow are you today?");
         try
         {
             var drop = (DragEventArgs)Activator.CreateInstance(typeof(DragEventArgs), BindingFlags.Instance | BindingFlags.NonPublic, null,
                 [data, DragDropKeyStates.None, DragDropEffects.Copy, w, new Point(10, 10)], null)!;
-            drop.RoutedEvent = DragDrop.DragEnterEvent; w.RaiseEvent(drop);
-            drop.RoutedEvent = DragDrop.DropEvent; drop.Handled = false; w.RaiseEvent(drop);
+            drop.RoutedEvent = DragDrop.PreviewDragEnterEvent; target!.RaiseEvent(drop);
+            drop.RoutedEvent = DragDrop.PreviewDropEvent; drop.Handled = false; target!.RaiseEvent(drop);
             Check(drop.Handled && drop.Effects == DragDropEffects.Copy, "WPF DragEnter + Drop routed events");
         }
-        catch (Exception ex) { Log("Drop event setup " + ex.Message); w.Accept(data); }
+        catch (Exception ex) { Check(false, "Drop event setup " + ex.Message); }
+        Check(FloatWindow.ReadDrop(new DataObject(DataFormats.Html, "<!--StartFragment--><b>FloatTranslate</b><!--EndFragment-->")) == "FloatTranslate", "HTML drop");
+        Check(FloatWindow.ReadDrop(new DataObject("text/plain", "中文")) == "中文", "plain text drop");
+        await Until(() => m.Input.StartsWith("Good morning"), 2000);
         await Until(() => !m.Busy, 32000); await Task.Delay(350);
         Check(m.Detected == "en" && m.Output.Contains('早') && m.Output.Contains('\n') && w.Card.IsVisible, "drop -> live auto English to zh-TW multiline card");
         Log("GOOGLE  " + m.Output + " " + m.Notice);
@@ -141,6 +147,7 @@ static class Checks
             var p = Native.Placement(new(-120, 430, 100, 100), area, wid, ht);
             Check(area.Contains(new D.Rectangle(p.X, p.Y, wid, ht)) && p.X < -120, "synthetic left monitor + " + 100 * k + "% DPI bounds");
         }
+        await V2(w);
         o.Save(); w.Finish();
         Log("DONE");
         if (File.ReadAllLines(Report).Any(s => s.StartsWith("FAIL"))) throw new Exception("Regression failed");

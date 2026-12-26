@@ -3,7 +3,7 @@ using System.Text.Json;
 using static FloatTranslate.Ui;
 namespace FloatTranslate;
 
-class SettingsWindow : Window
+partial class SettingsWindow : Window
 {
     readonly FloatWindow host;
     readonly TranslatorViewModel vm;
@@ -11,8 +11,8 @@ class SettingsWindow : Window
     readonly StackPanel page = new(), nav = new();
     readonly TextBlock title = Label("", 24, "Ink", true), status = Label("變更會自動儲存", 12, "Muted");
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-    readonly string[] labels = ["一般設定", "外觀設定", "翻譯設定", "語音設定", "歷史紀錄"];
-    readonly string[] icons = ["gear", "image", "text", "sound", "clock"];
+    readonly string[] labels = ["一般設定", "個人化造型中心", "翻譯設定", "語音設定", "歷史紀錄","系統與資料"];
+    readonly string[] icons = ["gear", "image", "text", "sound", "clock","folder"];
     readonly Mascot preview = new();
     readonly Border showcase = new() { Height = 148, CornerRadius = new(12), Margin = new(0, 0, 0, 12) };
     int section, slot;
@@ -20,27 +20,30 @@ class SettingsWindow : Window
     public SettingsWindow(FloatWindow window)
     {
         host = window; vm = host.VM; o = vm.O; BaseWindow(this, "FloatTranslate  ·  設定");
-        Width = 830; Height = Math.Min(720, SystemParameters.WorkArea.Height - 34); MinWidth = 710; MinHeight = 440;
+        Width = Math.Min(1160,SystemParameters.WorkArea.Width-20); Height = Math.Min(800, SystemParameters.WorkArea.Height - 34); MinWidth = 980; MinHeight = 440;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         var logo = new Image { Source = Artwork.Theme(7).Images[0], Width = 37, Height = 37, Margin = new(0, 0, 8, 0) };
         var brand = Row(logo, Stack(Label("漂浮翻譯", 16, "Ink", true), Label("FloatTranslate", 11, "Muted"))); brand.Margin = new(8, 8, 0, 26);
-        var side = new Border { Width = 182, Padding = new(13, 20, 13, 14), Child = Stack(brand, nav) }.Res(Border.BackgroundProperty, "Panel");
+        var side = new Border { Width = 178, Padding = new(13, 20, 13, 14), Child = Stack(brand, nav) }.Res(Border.BackgroundProperty, "Panel");
         var top = Line(title, status); top.Margin = new(24, 22, 26, 14);
         page.Margin = new(24, 0, 24, 24); scroll.Content = page;
         DockPanel.SetDock(top, Dock.Top); DockPanel.SetDock(side, Dock.Left);
-        Content = new DockPanel { Children = { side, new DockPanel { Children = { top, scroll } } } };
-        showcase.Child = preview; showcase.Res(Border.BackgroundProperty, "Tint");
+        DockPanel.SetDock(rail,Dock.Right);
+        Content = new DockPanel { Children = { side,rail, new DockPanel { Children = { top, scroll } } } };
+        SetupPreview();
         AllowDrop = true;
-        PreviewDragOver += (_, e) => { e.Effects = section == 1 && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
-        PreviewDrop += (_, e) => { e.Handled = true; if (section == 1 && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0) Import(files[0]); };
+        PreviewDragOver += (_, e) => {if(e.Data.GetDataPresent("FloatSkin"))return; e.Effects = section == 1 && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+        PreviewDrop += (_, e) => {if(e.Data.GetDataPresent("FloatSkin"))return; e.Handled = true; if (section == 1 && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0) Import(files[0]); };
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && o.ToTray) Hide(); };
-        Closed += (_, _) => { if (!host.Card.IsVisible) vm.Voice.Stop(); vm.Voice.Changed -= Feedback; };
-        vm.Voice.Changed += Feedback;
+        Closed += (_, _) => { if (!host.Card.IsVisible) vm.Voice.Stop(); vm.Voice.Changed -= Feedback;vm.Saved-=Saved; };
+        vm.Voice.Changed += Feedback;vm.Saved+=Saved;
     }
+    void Saved(bool ok){if(section!=4)status.Text=ok?"已自動儲存":"無法儲存設定";}
     void Feedback(string msg) { if (section == 3) status.Text = msg != "" ? "請檢查語音包與音訊裝置" : vm.Voice.Active ? "播放中" : "變更會自動儲存"; }
     public void Navigate(int n, bool retain = false)
     {
-        var y = scroll.VerticalOffset; section = n; title.Text = labels[n]; nav.Children.Clear(); page.Children.Clear();
+        var y = scroll.VerticalOffset;section=n;rail.ShowIf(n==1);
+        if(!retain&&o.Motion)page.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.25,1,TimeSpan.FromMilliseconds(180))); title.Text = labels[n]; nav.Children.Clear(); page.Children.Clear();
         for (int i = 0; i < labels.Length; i++)
         {
             int index = i;
@@ -50,13 +53,13 @@ class SettingsWindow : Window
             nav.Children.Add(b);
         }
         status.Text = "變更會自動儲存";
-        switch (n) { case 0: General(); break; case 1: Appearance(); break; case 2: TranslationPage(); break; case 3: Speech(); break; case 4: History(); break; }
+        switch (n) { case 0: General(); break; case 1: Appearance(); break; case 2: TranslationPage(); break; case 3: Speech(); break; case 4: History(); break;case 5:SystemPage();break; }
         scroll.ScrollToVerticalOffset(retain ? y : 0);
     }
     void Save()
     {
-        vm.Apply(); status.Text = vm.Notice.StartsWith("無法儲存") ? vm.Notice : "已自動儲存";
-        if (section == 1) Preview();
+        vm.Apply(); status.Text = "儲存中…";
+        if (section == 1){Track();Preview();}
     }
     void Group(string name, params FrameworkElement[] elements)
     {
@@ -80,7 +83,7 @@ class SettingsWindow : Window
     }
     DockPanel Choose(string name, string[] items, int selected, Action<int> change)
     {
-        var box = new ComboBox { ItemsSource = items, SelectedIndex = selected, Width = 282, Padding = new(8, 6, 6, 6), Foreground = Brushes.Black, FontSize = 13 };
+        var box = new ComboBox { ItemsSource = items, SelectedIndex = selected, Width = 228, Padding = new(8, 6, 6, 6), Foreground = Brushes.Black, FontSize = 13 };
         box.SelectionChanged += (_, _) => { if (box.SelectedIndex >= 0) { change(box.SelectedIndex); Save(); } };
         return Line(Label(name), box);
     }
@@ -108,62 +111,22 @@ class SettingsWindow : Window
             catch { info.Text = "請使用 Ctrl、Alt 或 Windows 鍵搭配其他按鍵。"; }
         };
         Group("啟動翻譯", Line(Label("全域快捷鍵"), hot), info, Toggle("反白後在滑鼠旁顯示翻譯按鈕", o.Popup, x => o.Popup = x),
-              Help("浮動按鈕使用 Windows 協助工具讀取選取範圍，點擊才送出。快捷鍵必要時會模擬 Ctrl+C，並更新剪貼簿。"));
+              Help("浮動按鈕使用 Windows 協助工具讀取選取範圍，點擊才送出。快捷鍵必要時會模擬 Ctrl+C，並在剪貼簿未被更動時還原。"));
         Group("桌面行為", Toggle("永遠置頂", o.Topmost, x => o.Topmost = x), Toggle("鎖定圖示位置", o.Locked, x => o.Locked = x), Toggle("靠近螢幕邊緣時吸附", o.Snap, x => o.Snap = x),
               Toggle("閒置時降低透明度", o.Idle, x => o.Idle = x), Toggle("全螢幕程式執行時隱藏", o.Fullscreen, x => o.Fullscreen = x), Toggle("最小化至系統匣", o.ToTray, x => o.ToTray = x));
         Group("語言", Help("介面使用繁體中文（台灣）。"), LanguageChoice(true), LanguageChoice(false));
     }
-    void Preview()
-    {
-        preview.Set(o, (Mood)slot, Math.Min(106, o.Size)); preview.Opacity = o.Alpha / 100;
-        if (preview.Missing) status.Text = "找不到素材，暫用白貓";
-    }
-    void Appearance()
-    {
-        Preview(); page.Children.Add(showcase);
-        var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 4 };
-        for (int i = 0; i < 8; i++)
-        {
-            var index = i; var b = Btn("", () => { o.Selected = index; slot = 0; Save(); Navigate(1); });
-            var pic = new Image { Source = Artwork.Theme(i).Images[0], Width = 53, Height = 53, Margin = new(0, 0, 0, 4) };
-            var label = Label(Artwork.Names[i], 12, o.Selected == i ? "Accent" : "Ink", o.Selected == i); label.HorizontalAlignment = HorizontalAlignment.Center;
-            b.Content = Stack(pic, label); b.Margin = new(2); if (o.Selected == i) b.Res(Control.BackgroundProperty, "Tint");
-            grid.Children.Add(b);
-        }
-        Group("內建造型", grid, Line(Help("點選造型立即套用"), Btn("恢復預設", () => { o.Selected = 0; o.Basic = new(); slot = 0; Save(); Navigate(1); }, "reload")));
-        var custom = new List<FrameworkElement>();
-        if (o.Custom.Count > 0)
-        {
-            custom.Add(Choose("已儲存的造型", o.Custom.Select(s => s.Name).ToArray(), o.Selected - 8 < 0 ? -1 : o.Selected - 8, i => { o.Selected = 8 + i; slot = 0; Navigate(1, true); }));
-        }
-        custom.Add(Line(Help("支援 PNG、JPEG、GIF、WebP 與安全 SVG"), Btn("新增造型", () => SelectFile(true), "plus", true)));
-        custom.Add(Help("也可將圖片拖入本頁。已選取自訂造型時，拖入會替換目前狀態。"));
-        var skin = o.Skin;
-        if (o.Selected >= 8)
-        {
-            var rename = Box(skin.Name);
-            rename.TextChanged += (_, _) => { if (!string.IsNullOrWhiteSpace(rename.Text)) { skin.Name = rename.Text.Trim(); Save(); } };
-            rename.LostKeyboardFocus += (_, _) => { if (custom[0] is DockPanel d && d.Children[0] is ComboBox c && c.ItemsSource is string[] arr) { var idx = o.Custom.IndexOf(skin); if (idx >= 0 && idx < arr.Length) { arr[idx] = skin.Name; c.Items.Refresh(); } } };
-            custom.Add(Line(rename, Btn("刪除造型", () => Delete(skin))));
-            custom.Add(Choose("預覽及編輯狀態", Artwork.States, slot, i => { slot = i; Navigate(1, true); }));
-            var actions = Row(Btn("指定圖片", () => SelectFile(false), "image"));
-            if (slot != 0 && skin.Files.ContainsKey(slot)) actions.Children.Add(Btn("改用待機圖", () => { Remove(skin.Files[slot]); skin.Files.Remove(slot); Save(); Navigate(1, true); }));
-            custom.Add(Line(Help(skin.Files.ContainsKey(slot) ? "此狀態已指定圖片" : "沿用待機圖片與動畫"), actions));
-        }
-        Group("自訂圖片", custom.ToArray());
-        if (o.Selected >= 8)
-        {
-            Group("裁切與位置", Help("拖動四邊滑桿裁切，預覽和桌面同步更新。所有狀態共用此造型的裁切。"),
-                Scale("左側裁切", skin.Left, 0, .98, .01, x => skin.Left = Math.Min(x, .98 - skin.Right)), Scale("右側裁切", skin.Right, 0, .98, .01, x => skin.Right = Math.Min(x, .98 - skin.Left)),
-                Scale("頂部裁切", skin.Top, 0, .98, .01, x => skin.Top = Math.Min(x, .98 - skin.Bottom)), Scale("底部裁切", skin.Bottom, 0, .98, .01, x => skin.Bottom = Math.Min(x, .98 - skin.Top)),
-                Scale("縮放比例", skin.Zoom, .25, 4, .05, x => skin.Zoom = x, "×"), Scale("水平位置", skin.X, -1, 1, .01, x => skin.X = x), Scale("垂直位置", skin.Y, -1, 1, .01, x => skin.Y = x),
-                Btn("重設裁切", () => { skin.Left = skin.Right = skin.Top = skin.Bottom = skin.X = skin.Y = 0; skin.Zoom = 1; Save(); Navigate(1, true); }));
-        }
-        var color = Box(skin.Outline); color.Width = 130; color.MaxLength = 7;
-        color.TextChanged += (_, _) => { if (System.Text.RegularExpressions.Regex.IsMatch(color.Text, "^#[0-9a-fA-F]{6}$")) { skin.Outline = color.Text; Save(); } };
-        Group("圖示與效果", Scale("圖示大小", o.Size, 32, 200, 1, x => o.Size = x, " px"), Scale("不透明度", o.Alpha, 10, 100, 1, x => o.Alpha = x, "%"),
-             Choose("輪廓", ["原始輪廓", "圓形", "圓角方形"], skin.Shape, i => skin.Shape = i), Scale("外框粗細", skin.Thickness, 0, 8, .5, x => skin.Thickness = x, " px"),
-             Line(Label("外框色碼（#RRGGBB）"), color), Toggle("柔和陰影", skin.Shadow, x => skin.Shadow = x), Toggle("發光效果", skin.Glow, x => skin.Glow = x), Toggle("動畫與 GIF 播放", o.Motion, x => o.Motion = x));
+    void CardOptions(){
+        var fonts=Fonts.SystemFontFamilies.Select(f=>f.Source).OrderBy(x=>x).ToArray();
+        Group("顯示方式",Choose("卡片模式",["極簡模式","標準模式","學習模式"],o.Mode,x=>o.Mode=x),
+            Toggle("角色對話泡泡",o.Bubble,x=>o.Bubble=x),Toggle("毛玻璃背景",o.Glass,x=>o.Glass=x),
+            Choose("字型",fonts,Array.IndexOf(fonts,o.FontName),i=>o.FontName=fonts[i]),
+            Scale("圓角",o.Radius,0,36,1,x=>o.Radius=x," px"),
+            Scale("背景不透明度",o.CardOpacity,10,100,1,x=>o.CardOpacity=x,"%"),
+            Toggle("使用自訂顏色",o.CustomColors,x=>o.CustomColors=x),
+            TextField("背景色碼",o.Background,x=>o.Background=x,true),TextField("文字色碼",o.TextColor,x=>o.TextColor=x,true),
+            Scale("顯示時間",o.Seconds,0,120,1,x=>o.Seconds=x," 秒"),
+            Btn("預覽翻譯卡片",()=>host.Card.Open(host,false),"text"));
         Group("翻譯卡片", Choose("顯示模式", ["跟隨系統", "淺色", "深色"], o.Theme, i => o.Theme = i), Choose("主題色", ["鳶尾紫", "潮汐綠", "莓果紅", "湖水藍"], o.Accent, i => o.Accent = i),
               Scale("文字大小", o.Font, 12, 28, 1, x => o.Font = x, " px"), Scale("卡片寬度", o.Width, 350, 680, 2, x => o.Width = x, " px"), Toggle("釘選卡片", o.Pin, x => o.Pin = x));
     }
@@ -172,20 +135,33 @@ class SettingsWindow : Window
         var d = new OpenFileDialog { Filter = "圖片|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.svg" };
         if (d.ShowDialog(this) == true) Import(d.FileName, add);
     }
-    static void Remove(string name)
-    {
-        if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(name), "N", out _)) try { File.Delete(Artwork.Local(name)); } catch { }
+    bool CommitFiles(Action edit){
+        var index=o.Selected;
+        var old=o.Custom.ToList();
+        var refs=old.Select(x=>new Dictionary<int,string>(x.Files)).ToArray();
+        try{
+            edit();
+            if(!vm.Flush())throw new IOException();
+        }catch{
+            o.Custom=old;o.Selected=index;
+            for(int i=0;i<old.Count;i++)old[i].Files=refs[i];
+            status.Text="儲存失敗，原造型已保留";return false;
+        }
+        foreach(string f in refs.SelectMany(x=>x.Values).Distinct())Artwork.Release(o,f);
+        ResetTrack();Save();Navigate(1,true);return true;
     }
     async void Import(string path, bool add = false)
     {
+        if(path.EndsWith(".ftskin",StringComparison.OrdinalIgnoreCase)){OpenPack(path);return;}
         if (importing) return;
         importing = true; IsEnabled = false;
         try
         {
             var name = await Task.Run(() => Artwork.Import(path));
-            if (add || o.Selected < 8) { o.Custom.Add(new() { Name = Path.GetFileNameWithoutExtension(path) }); o.Selected = 7 + o.Custom.Count; slot = 0; }
-            if (o.Skin.Files.TryGetValue(slot, out var prev)) Remove(prev);
-            o.Skin.Files[slot] = name; Save(); Navigate(1);
+            if(!CommitFiles(()=>{
+                if(add||o.Selected<16){o.Custom.Add(new(){Name=Path.GetFileNameWithoutExtension(path)});o.Selected=15+o.Custom.Count;slot=0;}
+                o.Skin.Files[slot]=name;
+            }))Artwork.Release(o,name);
         }
         catch { MessageBox.Show(this, "無法匯入。請確認檔案格式與大小，SVG 僅允許安全的向量圖形。", "圖片匯入"); }
         finally { IsEnabled = true; importing = false; }
@@ -193,12 +169,17 @@ class SettingsWindow : Window
     void Delete(Skin s)
     {
         if (MessageBox.Show(this, "確定刪除這組造型及本機副本？", "刪除造型", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-        foreach (string f in s.Files.Values) Remove(f); o.Custom.Remove(s); o.Selected = 0; slot = 0; Save(); Navigate(1);
+        CommitFiles(()=>{o.Custom.Remove(s);o.Selected=0;slot=0;});
     }
     void TranslationPage()
     {
-        Group("翻譯服務", Choose("服務提供者", ["Google 網頁翻譯（免金鑰，非官方）", "Azure Translator（需金鑰，可能付費）"], o.Engine, i => o.Engine = i),
+        Group("翻譯服務", Choose("服務提供者", ["Google 網頁翻譯（免金鑰，非官方）", "Azure Translator（需金鑰，可能付費）"], o.Engine, i => {vm.Invalidate();o.Engine = i;o.AllowFallback=false;Navigate(2);}),
             Help("只會在你主動翻譯時，將原文傳給所選服務。Google 使用非官方端點，可能限流或中斷。請勿傳送機敏文字。Azure 依訂閱方案計費。"));
+        Group("連線與隱私",Scale("每次逾時",o.TimeoutSeconds,3,40,1,x=>o.TimeoutSeconds=(int)x," 秒"),
+            Toggle("在記憶體快取相同翻譯 10 分鐘",o.UseCache,x=>{o.UseCache=x;Translation.Clear();}),
+            Choose("備用服務",["停用","Google 網頁翻譯","Azure Translator"],o.Fallback,i=>{vm.Invalidate();o.Fallback=i;o.AllowFallback=false;Navigate(2);}),
+            Toggle("同意失敗後將文字傳給選定的備用服務",o.AllowFallback,x=>{vm.Invalidate();o.AllowFallback=x;}),
+            Help("暫時性錯誤最多重試兩次。備用服務須與主要服務不同，Azure 可能收費。更換服務後需重新同意。"));
         var pw = new PasswordBox { Padding = new(6), Width = 270 }; var region = Box(o.Region); region.Width = 270;
         try { pw.Password = o.Secret(); } catch { status.Text = "請重新輸入金鑰"; }
         pw.PasswordChanged += (_, _) => { o.Encrypt(pw.Password.Trim()); Save(); };
@@ -206,20 +187,23 @@ class SettingsWindow : Window
         Group("Azure Translator", Line(Label("API 金鑰"), pw), Line(Label("資源區域"), region), Help("例如 eastasia。全域資源可留空。金鑰使用 Windows DPAPI 加密，僅限目前帳戶。"));
         Group("語言與卡片", LanguageChoice(true), LanguageChoice(false), Scale("顯示時間", o.Seconds, 0, 120, 1, x => o.Seconds = x, " 秒"), Help("0 秒代表不定時收合。釘選時保持顯示。"));
     }
-    void Speech()
-    {
-        var voices = OfflineVoice.Voices.ToArray();
-        var names = new[] { "自動依語言選擇" }.Concat(voices.Select(OfflineVoice.Caption)).ToArray();
-        Group("語音引擎", Choose("引擎", ["Windows 離線語音"], 0, _ => { }),
-            Choose("偏好聲音", names, Array.FindIndex(voices, v => v.Id == o.Voice) + 1, i => o.Voice = i == 0 ? "" : voices[i - 1].Id),
-            Help("偏好聲音只用於相同語言。其他語言自動配對已安裝的語音包。"),
-            Scale("朗讀速度", o.Rate, .5, 2, .05, x => o.Rate = x, "×"), Scale("音量", o.Volume, 0, 100, 1, x => o.Volume = x, "%"),
-            Toggle("重複播放", o.Repeat, x => o.Repeat = x), Choose("翻譯後朗讀", ["關閉", "朗讀原文", "朗讀譯文"], o.AutoRead, i => o.AutoRead = i));
-        var sample = Box("今天想翻譯什麼呢？");
-        var sampleLang = new[] { "zh-TW", "en", "ja", "ko", "fr", "de", "es" }; var index = 0;
-        Group("語音試聽", Choose("試聽語言", sampleLang.Select(Languages.Label).ToArray(), 0, i => { index = i; sample.Text = new[] { "今天想翻譯什麼呢？", "How are you today?", "こんにちは", "안녕하세요", "Bonjour", "Guten Tag", "Hola" }[i]; }), sample,
-            Row(Btn("試聽", () => { if (OfflineVoice.Choose(sampleLang[index], o.Voice) == null) MessageBox.Show("請至 Windows 設定 → 時間與語言 → 語音，安裝對應語音包。"); else _ = vm.Voice.Say(sample.Text, sampleLang[index]); }, "play", true), Btn("暫停／繼續", vm.Voice.Pause, "pause"), Btn("停止", vm.Voice.Stop, "stop")),
-            Help("若清單缺少需要的語言或男女聲，請至 Windows 設定 → 時間與語言 → 語音 → 新增語音，安裝後重啟本程式。"));
+    string locale="zh-TW";
+    void Speech(){
+        var keys=new[]{"zh-TW","en-US","en-GB"}.Concat(Languages.All.Keys.Skip(3)).ToArray();
+        string LanguageName(string k)=>k=="en-US"?"美式英文":k=="en-GB"?"英式英文":Languages.Label(k);
+        var voices=OfflineVoice.Voices.Where(v=>locale.Contains('-')?v.Language==locale:v.Language.StartsWith(locale+"-")).ToArray();
+        var v=o.Profile(locale);
+        var options=new[]{"自動選擇"}.Concat(voices.Select(OfflineVoice.Caption)).ToArray();
+        var sample=Box(locale switch{"zh-TW"=>"今天想翻譯什麼呢？","zh-CN"=>"你好","ja"=>"こんにちは","ko"=>"안녕하세요","fr"=>"Bonjour","de"=>"Guten Tag","es"=>"Hola","it"=>"Ciao","pt"=>"Bom dia","ru"=>"Привет","th"=>"สวัสดี","vi"=>"Xin chào","id"=>"Halo","ar"=>"مرحبا","hi"=>"नमस्ते","nl"=>"Hallo",_=>"How are you today?"});
+        Group("Windows 離線語音",Choose("編輯語言",keys.Select(LanguageName).ToArray(),Array.IndexOf(keys,locale),i=>{locale=keys[i];Navigate(3,true);}),
+            Choose("偏好聲音",options,Array.FindIndex(voices,x=>x.Id==v.Voice)+1,i=>v.Voice=i==0?"":voices[i-1].Id),
+            Help(voices.Length>0?"設定會按語言分別記住，語音完全在本機合成。":"尚未安裝此語音。請到 Windows 設定 → 時間與語言 → 語音 → 新增語音，安裝後重啟。"),
+            Scale("速度",v.Rate,.5,2,.05,x=>v.Rate=x,"×"),Scale("音量",v.Volume,0,100,1,x=>v.Volume=x,"%"),sample,
+            Wrap(Btn("試聽",()=>_=vm.Voice.Say(sample.Text,locale),"play",true),Btn("暫停／繼續",vm.Voice.Pause,"pause"),Btn("停止",vm.Voice.Stop,"stop")));
+        Group("播放順序",Choose("英文口音",["美式英文","英式英文"],o.British?1:0,i=>o.British=i==1),
+            Choose("翻譯後朗讀",["關閉","只朗讀原文","只朗讀譯文","原文 → 譯文","原文 → 譯文 → 原文"],o.AutoRead,i=>o.AutoRead=i),
+            Scale("播放次數",o.Cycles,1,10,1,x=>o.Cycles=(int)x," 次"),Toggle("無限循環（優先於指定次數）",o.Repeat,x=>o.Repeat=x),
+            Scale("每輪間隔",o.Interval,0,10,.5,x=>o.Interval=x," 秒"),Help("卡片中的三角形按鈕可慢速朗讀反白單字。喇叭按鈕會逐句播放並標示當前句子。"));
     }
     void History()
     {
@@ -258,4 +242,3 @@ class SettingsWindow : Window
         page.Children.Add(list); Refresh();
     }
 }
-

@@ -6,9 +6,11 @@ class App : Application
     [STAThread]
     public static int Main(string[] args)
     {
+        bool interactive=args.Contains("--interactive-test");
         bool test = args.Contains("--self-test"), smoke = args.Contains("--smoke-test");
         using var mutex = new Mutex(true, @"Local\FloatTranslate.cxu49" + (test ? ".check" : ""), out bool first);
         if (!first) return 2;
+        if(interactive)Paths.Root=Path.Combine(Paths.Root,"build","interactive");
         if (test || smoke) Paths.Root = Path.Combine(Paths.Root, "build", test ? "qa" : "smoke");
         var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         try
@@ -27,7 +29,12 @@ class App : Application
             else
             {
                 var vm = new TranslatorViewModel(); var widget = new FloatWindow(vm);
-                app.MainWindow = widget; widget.Show();
+                app.MainWindow = widget; widget.Show();if(vm.O.StartHidden&&!smoke)widget.Minimize();
+                if(interactive){
+                    vm.O.Pin=true;vm.O.History=false;vm.O.Fullscreen=false;vm.O.Topmost=true;vm.Apply();
+                    vm.Completed+=()=>File.AppendAllText(Paths.FileAt("results.txt"),DateTime.Now.ToString("T")+"  "+(vm.Input.Trim() is "Good morning" or "Hello" or "Apple"?vm.Input.Trim()+" "+vm.Output:"其他輸入")+"\n");
+                    app.Dispatcher.InvokeAsync(async()=>{await Task.Delay(360000);if(!Exiting)widget.Exit();});
+                }
                 if (smoke)
                 {
                     app.Dispatcher.InvokeAsync(async () =>
