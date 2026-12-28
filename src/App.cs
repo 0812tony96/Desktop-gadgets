@@ -7,11 +7,12 @@ class App : Application
     public static int Main(string[] args)
     {
         bool interactive=args.Contains("--interactive-test");
-        bool test = args.Contains("--self-test"), smoke = args.Contains("--smoke-test");
-        using var mutex = new Mutex(true, @"Local\FloatTranslate.cxu49" + (test ? ".check" : ""), out bool first);
+        bool quick=args.Contains("--layout-test");
+        bool test = quick||args.Contains("--self-test"), smoke = args.Contains("--smoke-test");
+        using var mutex = new Mutex(true, @"Local\FloatTranslate.cxu49" + (test ? ".check" : interactive?".interactive":""), out bool first);
         if (!first) return 2;
         if(interactive)Paths.Root=Path.Combine(Paths.Root,"build","interactive");
-        if (test || smoke) Paths.Root = Path.Combine(Paths.Root, "build", test ? "qa" : "smoke");
+        if (test || smoke) Paths.Root = Path.Combine(Paths.Root, "build", quick?"layout":test ? "qa" : "smoke");
         var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         try
         {
@@ -21,14 +22,16 @@ class App : Application
                 app.Startup += async (_, _) =>
                 {
                     int code = 0;
-                    try { await Checks.Run(); }
+                    try { if(quick)await Checks.LayoutOnly();else await Checks.Run(); }
                     catch (Exception ex) { File.AppendAllText(Paths.FileAt("report.txt"), "\nFATAL " + ex); code = 1; }
                     Exiting = true; app.Shutdown(code);
                 };
             }
             else
             {
-                var vm = new TranslatorViewModel(); var widget = new FloatWindow(vm);
+                var vm = new TranslatorViewModel();
+                if(interactive){vm.O.Hotkey="Ctrl+Alt+F9";vm.O.X=980;vm.O.Y=480;vm.O.Positions.Clear();vm.O.Size=110;vm.O.Idle=false;}
+                var widget = new FloatWindow(vm);
                 app.MainWindow = widget; widget.Show();if(vm.O.StartHidden&&!smoke)widget.Minimize();
                 if(interactive){
                     vm.O.Pin=true;vm.O.History=false;vm.O.Fullscreen=false;vm.O.Topmost=true;vm.Apply();

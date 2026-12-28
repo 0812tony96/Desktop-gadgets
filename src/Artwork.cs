@@ -128,7 +128,7 @@ static partial class Artwork
 }
 class Mascot : Grid
 {
-    readonly Border shadow=new();readonly Border tile = new() { ClipToBounds = true, RenderTransformOrigin = new(.5, .5) };
+    readonly Border silhouette=new();readonly Border shadow=new();readonly Border tile = new() { ClipToBounds = true, RenderTransformOrigin = new(.5, .5) };
     readonly ImageBrush image = new() { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox };
     readonly ScaleTransform scale = new();
     readonly TranslateTransform offset = new();
@@ -154,7 +154,7 @@ class Mascot : Grid
     {
         IsHitTestVisible = false;
         tile.Background = image; tile.RenderTransform = new TransformGroup { Children = { scale, tilt, offset } };
-        shadow.Child=tile;Children.Add(shadow);Children.Add(moon);Children.Add(wave);
+        shadow.Child=silhouette;silhouette.Child=tile;Children.Add(shadow);Children.Add(moon);Children.Add(wave);
         for (int i = 0; i < 5; i++) wave.Children.Add(new Border { Width = 4, Margin = new(1), Height = 6, CornerRadius = new(2), Background = Brushes.DeepSkyBlue, BorderBrush = Brushes.White, BorderThickness = new(.6) });
         frames.Tick += (_, _) => { if (source != null) { frame = (frame + 1) % source.Images.Length; image.ImageSource = source.Images[frame]; frames.Interval = TimeSpan.FromMilliseconds(Delay(source.Delays[frame])); } };
         pulse.Interval = TimeSpan.FromMilliseconds(95);
@@ -183,7 +183,10 @@ class Mascot : Grid
         image.Viewbox = new Rect(skin.Left, skin.Top, w, h);
         image.RelativeTransform=new TransformGroup{Children={new ScaleTransform(skin.MirrorX?-1:1,skin.MirrorY?-1:1,.5,.5),new RotateTransform(skin.Angle,.5,.5)}};
         tile.CornerRadius = new(skin.Shape == 1 ? size : skin.Shape == 2 ? size * .24 : 0);
-        tile.BorderThickness = new(skin.Thickness);
+        // Never stroke the transparent square enclosing a cut-out image.
+        tile.BorderThickness = new(skin.Shape==0?0:skin.Thickness);
+        silhouette.Effect=skin.Shape==0&&skin.Thickness>0?new DropShadowEffect{
+            BlurRadius=skin.Thickness*2,ShadowDepth=0,Color=Ui.Brush(skin.Outline).Color,Opacity=1}:null;
         tile.BorderBrush = Ui.Brush(skin.Outline);
         bool glow = state == Mood.Drop || skin.Glow || state == Mood.Error;
         shadow.Effect=skin.Shadow?new DropShadowEffect{BlurRadius=12,ShadowDepth=3,Color=Ui.Brush(skin.ShadowColor).Color,Opacity=skin.ShadowPower}:null;

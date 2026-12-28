@@ -66,9 +66,9 @@ static partial class Checks{
         await Task.Delay(400);Check(Options.Load().Width==468,"save after 300ms");
         o.Width=424;m.Input="Good morning";await m.Translate(provider);
         for(int i=0;i<3;i++){
-            o.Mode=i;m.Apply();w.Card.Open(w,false);await Task.Delay(200);Snapshot(w.Card,"mode"+i);
+            o.Layout=i==0?0:1;o.Learning=i==2;m.Apply();w.Card.Open(w,false);await Task.Delay(200);Snapshot(w.Card,"mode"+i);
         }
-        o.Mode=1;m.Apply();
+        o.Layout=1;o.Learning=false;m.Apply();
         Check(true,"three card modes rendered");
         o.Static=true;w.Art.Set(o,Mood.Busy,76);Check(!w.Art.Playing,"static mode suspends timers");
         o.Static=false;w.Art.Set(o,Mood.Busy,76);w.Hide();Check(!w.Art.Playing,"hidden widget suspends timers");w.Show();

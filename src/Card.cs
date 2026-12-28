@@ -47,6 +47,9 @@ static class Ui
     public static Border Panel(UIElement c, int p = 14) => new Border { Child = c, CornerRadius = new(12), Padding = new(p), BorderThickness = new(1) }.Res(Border.BackgroundProperty, "Panel").Res(Border.BorderBrushProperty, "Line");
     public static Dictionary<string, string> PathsMap = new()
     {
+        ["more"]="M3 12a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0 -2.5 0 M10.75 12a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0 -2.5 0 M18.5 12a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0 -2.5 0",
+        ["down"]="M6 9L12 15L18 9",["expand"]="M5 14V5H14 M5 5L11 11 M19 10V19H10 M19 19L13 13",
+        ["translate"]="M4 12H20 M13 5L20 12L13 19",
         ["pin"] = "M8 3H16M9 3V10L5 15H19L15 10V3M12 15V22",
         ["close"] = "M5 5L19 19M19 5L5 19",
         ["gear"] = "M9 3L10 1H14L15 4L18 5L21 5L23 9L20 12L22 16L19 20L15 19L13 23H10L8 19L4 19L2 16L4 12L1 9L4 5L7 5Z M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12Z",
@@ -100,56 +103,90 @@ static class Ui
 partial class Card : Window
 {
     readonly TranslatorViewModel vm;
-    readonly TextBox input = Ui.Box("", true), output = Ui.Box("", true);
-    readonly TextBlock note = Ui.Label("", 13, "Muted");
-    readonly Button from, to, pin, star, go, pause, loop;
-    readonly StackPanel audio;
-    readonly Border body;
-    readonly Grid content = new();
-    readonly DispatcherTimer timeout = new();
-    bool closing;
-    public Action<int> Settings = null!;
+    Options O=>vm.O;
+    readonly TextBox input=Ui.Box("",true),output=Ui.Box("",true);
+    readonly TextBlock example=Ui.Label("早安",16,"Ink"),prompt=Ui.Label("輸入或貼上文字",13,"Muted");
+    readonly TextBlock note=Ui.Label("",12,"Muted");
+    readonly Button from,to,pin,star,go,pause,loop,more,expand,preferences,close,swap;
+    readonly StackPanel audio,source,result;
+    readonly Border body,divider;
+    readonly Grid grid=new(),middle=new(),root=new(),toolbar=new();
+    readonly ScrollViewer scroll=new(){VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,CanContentScroll=false};
+    readonly DispatcherTimer timeout=new();
+    readonly System.Windows.Shapes.Path tail=new(){Width=10,Height=18,Stretch=Stretch.Fill,VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
+    bool closing,manual,preview,wasVisible;
+    Window? anchor;
+    public Action<int> Settings=null!;
+    static Button IconButton(string icon,string tip,Action action){
+        var b=Ui.Btn("",action,icon,false,tip);
+        b.Padding=new(3);b.Width=b.Height=27;b.Content=Ui.Glyph(icon,"Muted");
+        b.MouseEnter+=(_,_)=>b.Res(BackgroundProperty,"Tint");
+        b.MouseLeave+=(_,_)=>b.Background=Brushes.Transparent;
+        return b;
+    }
     public Card(TranslatorViewModel m)
     {
-        vm = m; DataContext = m; Ui.BaseWindow(this, "漂浮翻譯");
-        WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
-        SizeToContent = SizeToContent.Height;
-        pin = Ui.Btn("", () => { m.O.Pin = !m.O.Pin; m.Apply(); }, "pin", false, "釘選卡片");
-        var heading = caption; heading.Margin = new(9, 0, 0, 0);
-        var title = Ui.Line(Ui.Row(Ui.Glyph("text", "Accent"), heading), Ui.Row(pin, Ui.Btn("", () => Settings(0), "gear", false, "設定"), Ui.Btn("", Dismiss, "close", false, "關閉")));
-        title.Margin = new(4, 0, 0, 10);
-        title.MouseLeftButtonDown += (_, e) => { if (e.LeftButton == MouseButtonState.Pressed) DragMove(); };
-        from = Lang(true); to = Lang(false);
-        input.SetBinding(TextBox.TextProperty, new Binding("Input") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
-        output.SetBinding(TextBox.TextProperty, new Binding("Output") { Mode = BindingMode.OneWay }); output.IsReadOnly = true; output.IsReadOnlyCaretVisible = true;
-        input.VerticalContentAlignment = output.VerticalContentAlignment = VerticalAlignment.Top;
-        input.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; _ = m.Translate(); } };
-        var prompt = Ui.Label("輸入或貼上文字，按 Ctrl + Enter 翻譯", 14, "Muted"); prompt.Margin = new(6, 7, 0, 0); prompt.VerticalAlignment = VerticalAlignment.Top; prompt.IsHitTestVisible = false;
-        input.TextChanged += (_, _) => prompt.ShowIf(input.Text.Length == 0);
-        var editor = new Grid { Children = { input, prompt } };
-        var swap = Ui.Btn("", m.Swap, "swap", false, "交換語言與文字");
-        swap.HorizontalAlignment = HorizontalAlignment.Center; swap.Res(Control.BackgroundProperty, "Tint");
-        var divider = new Border { Height = 1, Margin = new(4, 0, 4, 0) }.Res(Border.BackgroundProperty, "Line");
-        var middle = new Grid { Margin = new(0, 3, 0, 3), Children = { divider, swap } };
-        headingRow=title;mainFields.Children.Add(Head(true));mainFields.Children.Add(editor);mainFields.Children.Add(middle);
-        resultHead=Head(false);
+        vm=m;DataContext=m;Ui.BaseWindow(this,"漂浮翻譯");
+        WindowStyle=WindowStyle.None;AllowsTransparency=true;Background=Brushes.Transparent;
+        ResizeMode=ResizeMode.NoResize;ShowInTaskbar=false;SizeToContent=SizeToContent.Manual;
+        Width=O.Width;Height=180;UseLayoutRounding=true;
+        TextOptions.SetTextFormattingMode(this,TextFormattingMode.Display);
+        from=Lang(true);to=Lang(false);
+        input.SetBinding(TextBox.TextProperty,new Binding("Input"){UpdateSourceTrigger=UpdateSourceTrigger.PropertyChanged});
+        output.SetBinding(TextBox.TextProperty,new Binding("Output"){Mode=BindingMode.OneWay});output.IsReadOnly=true;
+        foreach(var b in new[]{input,output}){
+            b.VerticalContentAlignment=VerticalAlignment.Top;b.Padding=new(0,1,0,2);
+            b.Margin=new(0,1,0,0);b.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;
+            b.VerticalScrollBarVisibility=ScrollBarVisibility.Disabled;
+            b.TextChanged+=(_,_)=>RequestLayout();
+            b.PreviewMouseWheel+=(_,e)=>{
+                if(b.ExtentHeight<=b.ViewportHeight+.5 || e.Delta>0&&b.VerticalOffset<1 || e.Delta<0&&b.VerticalOffset>=b.ExtentHeight-b.ViewportHeight-1){
+                    scroll.ScrollToVerticalOffset(scroll.VerticalOffset-e.Delta*.42);e.Handled=true;
+                }
+            };
+        }
+        input.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Enter&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;_=m.Translate();}};
+        prompt.Margin=new(3,3,0,0);prompt.VerticalAlignment=VerticalAlignment.Top;prompt.IsHitTestVisible=false;
+        input.TextChanged+=(_,_)=>{timeout.Stop();prompt.ShowIf(input.Text.Length==0);};
+        var editor=new Grid{Children={input,prompt}};
+        swap=IconButton("swap","交換語言與文字",m.Swap);
+        swap.HorizontalAlignment=HorizontalAlignment.Center;swap.VerticalAlignment=VerticalAlignment.Center;
+        swap.Content=Ui.Glyph("swap","Accent");swap.Width=29;swap.Height=25;
+        divider=new Border().Res(Border.BackgroundProperty,"Line");
+        middle.Children.Add(divider);middle.Children.Add(swap);
+        expand=IconButton("expand","展開原文",()=>{manual=true;Render();});
+        source=Ui.Stack(Head(true),editor);
+        example.IsHitTestVisible=false;example.VerticalAlignment=VerticalAlignment.Top;example.Margin=new(2,2,0,0);example.Visibility=Visibility.Collapsed;
+        result=Ui.Stack(Head(false),new Grid{Children={output,example}});
+        grid.Children.Add(source);grid.Children.Add(middle);grid.Children.Add(result);
+        for(int i=0;i<3;i++){grid.ColumnDefinitions.Add(new());grid.RowDefinitions.Add(new(){Height=GridLength.Auto});}
         InitStudy();
-        input.SelectionChanged+=(_,_)=>{if(vm.O.Mode==2&&!vm.Voice.Active&&input.SelectionLength>0)wordBox.Text=Study.First(input.SelectedText);};
-        mini=Ui.Btn("",()=>_=vm.Speak(false),"sound",false,"朗讀譯文");
-        fields=Ui.Panel(Ui.Stack(mainFields,resultHead,Ui.Line(output,mini),lesson),12);
-        output.MouseDoubleClick+=(_,_)=>{manual=true;Render();};
-        star = Ui.Btn("收藏", m.Favorite, "star");
-        go = Ui.Btn("翻譯", () => _ = m.Translate(), "reload", true);
-        var footer = Ui.Line(Ui.Row(star, Ui.Btn("歷史", () => Settings(4), "clock")), go); bottom=footer;footer.Margin = new(0, 12, 0, 0);
-        pause = Ui.Btn("", m.Voice.Pause, "pause", false, "暫停或繼續");
-        loop = Ui.Btn("", () => { m.O.Repeat = !m.O.Repeat;if(!m.O.Repeat)m.O.Cycles=1; m.Apply(); }, "reload", false, "重複播放");
-        audio = Ui.Row(Ui.Label("語音朗讀", 13, "Accent"), pause, Ui.Btn("", m.Voice.Stop, "stop", false, "停止"), loop);
-        note.Margin = new(4, 8, 4, 0);
-        body = new Border { CornerRadius = new(16), Padding = new(16), BorderThickness = new(1), Margin = new(13), Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 4, Opacity = .24, Color = Colors.Black }, Child = Ui.Stack(title, fields, audio, note, footer) };
-        body.Res(Border.BackgroundProperty, "Glass").Res(Border.BorderBrushProperty, "Line");
-        content.Children.Add(body);content.Children.Add(pointer); Content = content;
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Dismiss(); };
-        Deactivated += (_, _) => { if (!m.O.Pin && !m.Busy && !m.Voice.Active && !(from.ContextMenu?.IsOpen == true || to.ContextMenu?.IsOpen == true)) Dismiss(); };
+        input.SelectionChanged+=(_,_)=>{if(O.Learning&&!vm.Voice.Active&&input.SelectionLength>0)wordBox.Text=Study.First(input.SelectedText);};
+        output.MouseDoubleClick+=(_,_)=>{if(!source.IsVisible){manual=true;Render();}};
+        star=IconButton("star","收藏或取消收藏",m.Favorite);
+        pin=IconButton("pin","釘選或取消釘選",()=>{O.Pin=!O.Pin;m.Apply();});
+        preferences=IconButton("gear","翻譯介面設定",()=>Settings(6));
+        close=IconButton("close","關閉卡片（Esc）",Dismiss);
+        more=IconButton("more","更多功能",More);
+        go=Ui.Btn("翻譯",()=>_=m.Translate(),"",true,"翻譯（Ctrl + Enter）");
+        go.Padding=new(4,2,4,2);go.Height=27;go.Width=52;go.VerticalAlignment=VerticalAlignment.Center;
+        var left=Ui.Row(star,more);left.HorizontalAlignment=HorizontalAlignment.Left;
+        var right=Ui.Row(preferences,pin,close);right.HorizontalAlignment=HorizontalAlignment.Right;
+        toolbar.Children.Add(left);toolbar.Children.Add(right);toolbar.Children.Add(go);
+        go.HorizontalAlignment=HorizontalAlignment.Center;
+        toolbar.Margin=new(0,7,0,0);toolbar.Background=Brushes.Transparent;
+        pause=IconButton("pause","暫停或繼續",m.Voice.Pause);
+        loop=IconButton("reload","切換重複播放",()=>{O.Repeat=!O.Repeat;if(!O.Repeat)O.Cycles=1;m.Apply();});
+        audio=Ui.Row(Ui.Label("朗讀",12,"Accent"),pause,IconButton("stop","停止朗讀",m.Voice.Stop),loop);
+        note.Margin=new(2,4,2,0);
+        scroll.Content=Ui.Stack(grid,note,lesson);
+        DockPanel.SetDock(toolbar,Dock.Bottom);DockPanel.SetDock(audio,Dock.Bottom);
+        body=new Border{Child=new DockPanel{Children={toolbar,audio,scroll}}};
+        root.Children.Add(body);root.Children.Add(tail);Content=root;
+        PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape)Dismiss();};
+        Deactivated+=(_,_)=>{
+            if(!preview&&!O.Pin&&!m.Busy&&!m.Voice.Active&&!editing&&!MenuOpen())Dismiss();
+        };
         TextBox? highlighted=null;
         m.Voice.Highlight+=u=>{
             if(highlighted!=null){highlighted.Select(0,0);highlighted=null;}
@@ -160,83 +197,120 @@ partial class Card : Window
             if(u.Start>=highlighted.Text.Length)return;
             highlighted.Select(u.Start,u.Text.Length);
             int line=highlighted.GetLineIndexFromCharacterIndex(u.Start);if(line>=0)highlighted.ScrollToLine(line);
+            var mark=highlighted.GetRectFromCharacterIndex(u.Start);
+            if(!mark.IsEmpty)highlighted.BringIntoView(mark);
         };
-        m.Render += Render;
-        m.Completed += () => { manual=false;Render();timeout.Stop(); if (m.O.Seconds > 0) { timeout.Interval = TimeSpan.FromSeconds(m.O.Seconds); timeout.Start(); } };
-        timeout.Tick += (_, _) => { if (!IsMouseOver && !m.Voice.Active && !m.O.Pin && !m.Busy) Dismiss(); };
-        input.TextChanged += (_, _) => timeout.Stop();
-        Closing += (_, e) => { if (!App.Exiting) { e.Cancel = true; Dismiss(); } };
-        SizeChanged += (_, _) => { if (IsVisible) Native.Glass(this,vm.O); };
-        DpiChanged += (_, _) => Dispatcher.InvokeAsync(() => Native.Glass(this,vm.O));
-        Render();
+        m.Render+=Render;
+        m.Completed+=()=>{manual=false;Render();timeout.Stop();scroll.ScrollToTop();output.ScrollToHome();
+            if(O.Seconds>0&&IsVisible){timeout.Interval=TimeSpan.FromSeconds(O.Seconds);timeout.Start();}};
+        timeout.Tick+=(_,_)=>{if(!IsMouseOver&&!m.Voice.Active&&!O.Pin&&!m.Busy&&!preview&&!editing&&!MenuOpen())Dismiss();};
+        Closing+=(_,e)=>{if(!App.Exiting){e.Cancel=true;Dismiss();}};
+        HiddenCleanup();
+        HookEdges();Render();
     }
+    void HiddenCleanup(){
+        IsVisibleChanged+=(_,_)=>{if(!IsVisible)timeout.Stop();};
+        DpiChanged+=(_,_)=>RequestLayout();
+        SizeChanged+=(_,_)=>{if(!editing&&O.AutoHeight&&!reflowing)RequestLayout();};
+    }
+    bool MenuOpen()=>new FrameworkElement[]{from,to,more,input,output}.Any(b=>b.ContextMenu?.IsOpen==true);
     Button Lang(bool src)
     {
-        var b = Ui.Btn("", () => { },"",false,src?"選擇原文語言":"選擇目標語言"); var menu = new ContextMenu { PlacementTarget = b, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom }; b.ContextMenu = menu;
-        b.Click += (_, _) =>
-        {
+        var b=Ui.Btn("",()=>{},"",false,src?"選擇原文語言":"選擇目標語言");
+        b.Padding=new(2,2,2,2);b.Height=27;b.HorizontalAlignment=HorizontalAlignment.Left;
+        var menu=new ContextMenu{PlacementTarget=b,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+        b.ContextMenu=menu;
+        b.Click+=(_,_)=>{
             menu.Items.Clear();
-            foreach (var (code, name) in Languages.All)
-            {
-                if (!src && code == "auto") continue;
-                var item = new MenuItem { Header = name, IsChecked = code == (src ? vm.From : vm.To) };
-                item.Click += (_, _) => { if (src) vm.From = code; else vm.To = code; vm.Invalidate(); };
+            foreach(var(code,name)in Languages.All){
+                if(!src&&code=="auto")continue;
+                var item=new MenuItem{Header=name,IsChecked=code==(src?vm.From:vm.To)};
+                item.Click+=(_,_)=>{if(src)vm.From=code;else vm.To=code;vm.Invalidate();};
                 menu.Items.Add(item);
             }
-            menu.IsOpen = true;
+            menu.IsOpen=true;
         };
         return b;
     }
-    DockPanel Head(bool original)
-    {
-        void Copy()
-        {
-            try { string s = original ? vm.Input : vm.Output; if (s == "") return; Clipboard.SetText(s); vm.Notice = "已複製" + (original ? "原文" : "譯文"); }
-            catch { vm.Notice = "剪貼簿忙碌，請再試一次。"; }
-            Render();
-        }
-        void Slow(){
-            var b=original?input:output;
-            var match=System.Text.RegularExpressions.Regex.Match(b.Text,@"[\p{L}\p{M}’'-]+");
-            int start=b.SelectionLength>0?b.SelectionStart:match.Index;
-            string word=b.SelectionLength>0?b.SelectedText:match.Value;
-            _=vm.Voice.Play(new Utterance(word,original?(vm.Detected=="auto"?Languages.Guess(word):vm.Detected):vm.To,original,start,true));
-        }
-        return Ui.Line(original ? from : to, Ui.Row(Ui.Btn("",Slow,"play",false,"慢速朗讀反白單字或第一個詞"),Ui.Btn("", () => _ = vm.Speak(original), "sound", false, original ? "朗讀原文" : "朗讀譯文"), Ui.Btn("", Copy, "copy", false, original ? "複製原文" : "複製譯文")));
+    void Copy(bool original){
+        try{string s=original?vm.Input:vm.Output;if(s=="")return;Clipboard.SetText(s);vm.Notice="已複製"+(original?"原文":"譯文");}
+        catch{vm.Notice="剪貼簿忙碌，請再試一次。";}Render();
     }
-    void Render()
-    {
-        var o = vm.O; Width = o.Width + 26; Topmost = o.Pin || o.Topmost;
-        input.FontSize = output.FontSize = o.Font; input.Height = output.Height = Math.Max(80, o.Font * 3.8);
-        from.Content = Ui.Label(Languages.Label(vm.From == "auto" ? vm.Detected : vm.From) + "  ▾", 13, "Accent", true);
-        to.Content = Ui.Label(Languages.Label(vm.To) + "  ▾", 13, "Accent", true);
-        note.Text = vm.Busy ? "正在翻譯…" : vm.Notice; note.ShowIf(note.Text != "");
-        pin.Content = Ui.Glyph("pin", o.Pin ? "Accent" : "Muted", o.Pin);
-        star.Content = Ui.Row(Ui.Glyph("star", vm.Star ? "Accent" : "Muted", vm.Star), Ui.Label(vm.Star ? "  已收藏" : "  收藏", 13));
-        star.IsEnabled = vm.Output != "";
-        pause.Content = Ui.Glyph(vm.Voice.Paused ? "play" : "pause");
-        loop.Content = Ui.Glyph("reload", o.Repeat ? "Accent" : "Muted");
-        go.IsEnabled = !vm.Busy; var l = Ui.Label(vm.Output == "" ? "翻譯" : "重新翻譯", 13); l.Foreground = Brushes.White;
-        go.Content = Ui.Row(Ui.Glyph("reload", "White"), new Border { Margin = new(7, 0, 0, 0), Child = l });
-        audio.ShowIf(vm.Voice.Active);LayoutMode();
+    void Slow(bool original){
+        var b=original?input:output;
+        var match=System.Text.RegularExpressions.Regex.Match(b.Text,@"[\p{L}\p{M}’'-]+");
+        int start=b.SelectionLength>0?b.SelectionStart:match.Index;
+        string word=b.SelectionLength>0?b.SelectedText:match.Value;
+        _=vm.Voice.Play(new Utterance(word,original?(vm.Detected=="auto"?Languages.Guess(word):vm.Detected):vm.To,original,start,true));
     }
-    public void Open(Window anchor, bool focus)
-    {
-        this.anchor=anchor;manual=focus;Render();bool fresh = !IsVisible || closing; closing = false;
-        if (!IsVisible) { Opacity = 0; Show(); }
-        UpdateLayout(); Native.Beside(anchor, this);Tail();
-        if (fresh)
-        {
-            Native.Glass(this,vm.O);
-            BeginAnimation(OpacityProperty, null); Opacity = 1;
-            if (vm.O.Motion) BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(155)));
+    DockPanel Head(bool original){
+        var buttons=Ui.Row(IconButton("sound",original?"朗讀原文":"朗讀譯文",()=>_=vm.Speak(original)),
+            IconButton("copy",original?"複製原文":"複製譯文",()=>Copy(original)));
+        if(!original)buttons.Children.Insert(0,expand);
+        var head=Ui.Line(original?from:to,buttons);head.Background=Brushes.Transparent;return head;
+    }
+    void More(){
+        var menu=new ContextMenu{PlacementTarget=more,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+        more.ContextMenu=menu;
+        void Cmd(string label,string icon,Action action){
+            var item=new MenuItem{Header=label,Icon=Ui.Glyph(icon,"Accent")};
+            item.Click+=(_,_)=>action();menu.Items.Add(item);
         }
-        Activate(); if (focus) input.Focus();
+        Cmd(vm.Output==""?"翻譯":"重新翻譯","reload",()=>_=vm.Translate());
+        Cmd("翻譯紀錄與收藏","clock",()=>Settings(4));
+        Cmd("慢速朗讀原文","play",()=>Slow(true));Cmd("慢速朗讀譯文","play",()=>Slow(false));
+        Cmd("交換語言與文字","swap",vm.Swap);
+        Cmd(O.Learning?"關閉學習模式":"開啟學習模式","text",()=>{O.Learning=!O.Learning;vm.Apply();});
+        menu.Items.Add(new Separator());
+        Cmd("自動適應高度","expand",AutoSizeCard);
+        Cmd("恢復預設大小","reload",()=>{O.ResetSize();detached=null;vm.Apply();});
+        Cmd(O.FixedCard?"跟隨桌面角色":"固定目前位置","pin",()=>{FixPosition(!O.FixedCard);vm.Apply();});
+        menu.IsOpen=true;
     }
-    public async void Dismiss()
-    {
-        timeout.Stop(); if (!IsVisible || closing) return; closing = true;
-        if (vm.O.Motion) { BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(115))); await Task.Delay(125); }
-        if (closing) { Hide(); closing = false; }
+    void LanguageLabel(Button b,string code){
+        var label=Ui.Label(Languages.Label(code),12,"Accent",true);
+        var chevron=Ui.Glyph("down","Accent");chevron.Width=chevron.Height=13;chevron.Margin=new(3,0,0,0);
+        b.Content=Ui.Row(label,chevron);
+    }
+    void Render(){
+        Topmost=preview||O.Pin||O.Topmost;
+        LanguageLabel(from,vm.From=="auto"?vm.Detected:vm.From);LanguageLabel(to,vm.To);
+        note.Text=vm.Busy?"正在翻譯…":vm.Notice;note.ShowIf(note.Text!="");
+        pin.Content=Ui.Glyph("pin",O.Pin?"Accent":"Muted",O.Pin);
+        star.Content=Ui.Glyph("star",vm.Star?"Accent":"Muted",vm.Star);
+        star.IsEnabled=vm.Output!="";
+        pause.Content=Ui.Glyph(vm.Voice.Paused?"play":"pause");
+        loop.Content=Ui.Glyph("reload",O.Repeat?"Accent":"Muted");
+        go.IsEnabled=!vm.Busy;go.ToolTip=vm.Output==""?"翻譯（Ctrl + Enter）":"重新翻譯";
+        audio.ShowIf(vm.Voice.Active);
+        if(lastWordSource!=vm.Input){lastWordSource=vm.Input;wordBox.Text=Study.First(vm.Input);}
+        RequestLayout();
+    }
+    public void Open(Window anchor,bool focus){
+        preview=false;this.anchor=anchor;manual=focus;detached=null;
+        bool fresh=!IsVisible||closing;closing=false;
+        scroll.ScrollToTop();Render();if(!IsVisible){Opacity=0;Show();}
+        Reflow();
+        if(fresh){
+            BeginAnimation(OpacityProperty,null);Opacity=1;
+            if(O.Motion&&!O.Static)BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(130)));
+        }
+        Activate();if(focus)input.Focus();
+    }
+    public void ShowPreview(Window owner){
+        if(!preview){wasVisible=IsVisible&&!closing;preview=true;}
+        manual=false;closing=false;anchor=owner;detached=null;
+        BeginAnimation(OpacityProperty,null);Opacity=1;
+        if(!IsVisible){ShowActivated=false;Show();}
+        Render();RequestLayout();
+    }
+    public void EndPreview(){
+        if(!preview)return;preview=false;
+        if(!wasVisible)Hide();Render();
+    }
+    public async void Dismiss(){
+        preview=false;timeout.Stop();if(!IsVisible||closing)return;closing=true;
+        if(O.Motion&&!O.Static){BeginAnimation(OpacityProperty,new DoubleAnimation(0,TimeSpan.FromMilliseconds(100)));await Task.Delay(110);}
+        if(closing){Hide();closing=false;}
     }
 }

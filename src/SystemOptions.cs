@@ -37,10 +37,10 @@ static class SystemOptions{
         using var doc=JsonDocument.Parse(data);
         bool legacy=!doc.RootElement.TryGetProperty("Schema",out var schema);
         if(!legacy&&schema.GetInt32()!=2)throw new InvalidDataException();
-        value.Migrate(legacy);
+        value.Migrate(legacy);value.UpgradeCard(!doc.RootElement.TryGetProperty("InterfaceVersion",out _));
         value.Key=current.Key;value.Region=current.Region;value.AllowFallback=false;
         if(value.Accent is <0 or >3||value.Theme is <0 or >2||value.Mode is <0 or >2||value.Engine is <0 or >1||
-        value.Width is <350 or >680||value.Font is <12 or >28||value.CardOpacity is <10 or >100||value.Radius is <0 or >36||
+        value.CardOpacity is <10 or >100||value.Radius is <0 or >36||
         !Regex.IsMatch(value.Background,@"\A#[0-9a-fA-F]{6}\z")||!Regex.IsMatch(value.TextColor,@"\A#[0-9a-fA-F]{6}\z")||
         !Languages.All.ContainsKey(value.From)||!Languages.All.ContainsKey(value.To)||value.To=="auto"||value.AutoRead is <0 or >4||
         value.TimeoutSeconds is <3 or >40||value.Seconds is <0 or >120||value.Interval is <0 or >10||value.Cycles is <1 or >10||

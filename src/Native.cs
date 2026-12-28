@@ -32,36 +32,42 @@ static class Native
     static int Clip(int x, int min, int max, bool snap) => x <= min + (snap ? 16 : 0) ? min : x >= max - (snap ? 16 : 0) ? Math.Max(min, max) : x;
     public static D.Point Fit(D.Rectangle area, int x, int y, int w, int h, bool snap = false) => new(Clip(x, area.Left, area.Right - w, snap), Clip(y, area.Top, area.Bottom - h, snap));
     public static void Move(Window w, D.Point p) => SetWindowPos(Handle(w), 0, p.X, p.Y, 0, 0, 0x15);
-    public static D.Point Placement(D.Rectangle a, D.Rectangle work, int w, int h)
+    public static D.Point Placement(D.Rectangle a,D.Rectangle work,int w,int h,int gap=0,int direction=0)
     {
-        int x = a.Right + w <= work.Right || a.Left - w < work.Left ? a.Right : a.Left - w;
-        return Fit(work, x, a.Top + (a.Height - h) / 2, w, h);
-    }
-    public static void Beside(Window anchor, Window card)
-    {
-        var a = Bounds(anchor); var work = Work(new(a.Left + a.Width / 2, a.Top + a.Height / 2));
-        for (int i = 0; i < 2; i++)
-        {
-            card.UpdateLayout(); var b = Bounds(card); Move(card, Placement(a, work, b.Width, b.Height));
+        var choices=new[]{
+            new D.Point(a.Right+gap,a.Top+(a.Height-h)/2),new D.Point(a.Left-gap-w,a.Top+(a.Height-h)/2),
+            new D.Point(a.Left+(a.Width-w)/2,a.Bottom+gap),new D.Point(a.Left+(a.Width-w)/2,a.Top-h-gap)};
+        var order=direction switch{2=>new[]{1,0,2,3},3=>new[]{2,3,0,1},4=>new[]{3,2,0,1},_=>new[]{0,1,2,3}};
+        var avoid=D.Rectangle.Inflate(a,gap,gap);
+        D.Point best=default;long area=long.MaxValue;
+        foreach(int i in order){
+            var p=Fit(work,choices[i].X,choices[i].Y,w,h);
+            var overlap=D.Rectangle.Intersect(avoid,new D.Rectangle(p.X,p.Y,w,h));
+            long score=(long)overlap.Width*overlap.Height;
+            if(score==0)return p;
+            if(score<area){area=score;best=p;}
         }
+        return best;
     }
-    public static void Glass(Window w,Options? o=null)
+    public static void Beside(Window anchor,Card card)=>card.Follow(anchor);
+    // No compositor attribute or clip region is applied to a normal transparent card.
+    public static void Glass(Window window,bool enabled,double radius)
     {
-        // Use an accent blur where the compositor supports transparent windows.
-        nint ptr = Marshal.AllocHGlobal(16);
-        try
-        {
-            Marshal.Copy(new int[] { o?.Glass==false?0:3, 0, 0, 0 }, 0, ptr, 4);
-            var data = new Composition { Attribute = 19, Data = ptr, Length = 16 };
-            if (!SetWindowCompositionAttribute(Handle(w), ref data)) return;
-            var b = Bounds(w); double k = VisualTreeHelper.GetDpi(w).DpiScaleX;
-            int r = (int)(2*(o?.Radius??16) * k), pad = (int)(12 * k);
-            if(o?.Bubble==true){SetWindowRgn(Handle(w),0,true);return;}
-            nint region = CreateRoundRectRgn(pad, pad, b.Width - pad + 1, b.Height - pad + 1, r, r);
-            if (SetWindowRgn(Handle(w), region, true) == 0) DeleteObject(region);
-        }
-        catch (EntryPointNotFoundException) { }
-        finally { Marshal.FreeHGlobal(ptr); }
+        nint hwnd=Handle(window);
+        if(hwnd==0)return;
+        nint ptr=Marshal.AllocHGlobal(16);
+        try{
+            Marshal.Copy(new[]{enabled?3:0,0,0,0},0,ptr,4);
+            var data=new Composition{Attribute=19,Data=ptr,Length=16};
+            if(!enabled){SetWindowCompositionAttribute(hwnd,ref data);SetWindowRgn(hwnd,0,true);return;}
+            var b=Bounds(window);
+            int r=(int)Math.Round(2*radius*VisualTreeHelper.GetDpi(window).DpiScaleX);
+            var region=CreateRoundRectRgn(0,0,b.Width+1,b.Height+1,r,r);
+            if(region==0)return;
+            if(SetWindowRgn(hwnd,region,true)==0){DeleteObject(region);return;}
+            if(!SetWindowCompositionAttribute(hwnd,ref data))SetWindowRgn(hwnd,0,true);
+        }catch(EntryPointNotFoundException){SetWindowRgn(hwnd,0,true);}
+        finally{Marshal.FreeHGlobal(ptr);}
     }
     public static bool Own(nint h) { GetWindowThreadProcessId(h, out var pid); return pid == Environment.ProcessId; }
     public static bool Fullscreen()
@@ -151,6 +157,7 @@ class FloatWindow : Window
     readonly Window popup;
     D.Point start, origin, down;
     long activity = Environment.TickCount64;
+    bool nearby;
     bool pressed, moving, over, near, hidden, autoHidden, held, reading;
     string picked = "";
     public bool Bound;
@@ -180,7 +187,12 @@ class FloatWindow : Window
     {
         VM = model; o = model.O; Ui.Theme(o); Card = new(model) { Settings = Settings };
         Title = "FloatTranslate 漂浮翻譯"; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = false;
-        Background = Ui.Brush("#01000000"); AllowsTransparency = true; Content = new Border { Background = Ui.Brush("#08000000"), AllowDrop = true, Child = Art }; Cursor = Cursors.Hand; AllowDrop = true;
+        // A per-pixel layered HWND rejects zero-alpha pixels before WPF handles input.
+        // A transparent WPF drawing still gives OLE a routed drop target on the painted pixels.
+        AllowsTransparency=true;
+        Background=Brushes.Transparent;
+        Content=new Border{Background=Brushes.Transparent,AllowDrop=true,Child=Art};
+        Cursor=Cursors.Hand;AllowDrop=true;
         ToolTip = "拖入文字翻譯 · 左鍵輸入 · 右鍵設定";
         ContextMenu = Menu();
         MouseEnter += (_, _) => { over = true; Wake(); Paint(); };
@@ -223,8 +235,13 @@ class FloatWindow : Window
             if (firstLaunch && Environment.TickCount64 - activity > 2800) firstLaunch = false;
             bool full = !firstLaunch && o.Fullscreen && Native.Fullscreen();
             if (full != autoHidden) { autoHidden = full; if (full) { Hide(); Card.Hide(); popup.Hide(); } else if (!hidden) Show(); }
-            if(IsVisible)Paint();Edge();
-            if (o.Idle && !over && !near && VM.State == Mood.Idle && Environment.TickCount64 - activity > 6500) Opacity = Math.Max(.10, o.Alpha * .004);
+            if(IsVisible){
+                var box=Native.Bounds(this);
+                box.Inflate(5,5);
+                nearby=box.Contains(Forms.Cursor.Position);
+                Paint();
+            }Edge();
+            if (o.Idle && !nearby && !over && !near && VM.State == Mood.Idle && Environment.TickCount64 - activity > 6500) Opacity = Math.Max(.10, o.Alpha * .004);
         };
         VM.Render += Paint; VM.SettingsChanged += Apply;
         SourceInitialized += (_, _) =>
@@ -361,13 +378,13 @@ class FloatWindow : Window
     }
     public void Submit(string s)
     {
-        VM.From = o.From; VM.To = o.To; VM.Input = s; Wake(); Card.Open(this, false); _ = VM.Translate();
+        VM.From = o.From; VM.To = o.To; VM.Input = s; Wake(); _ = VM.Translate(); Card.Open(this, false);
     }
     void Wake() { Unpeek();activity = Environment.TickCount64; Opacity = o.Alpha / 100; }
     Mood last = (Mood)(-1);
     void Paint()
     {
-        var state=near?Mood.Drop:moving?Mood.Moving:Environment.TickCount64<bounce?Mood.Click:VM.State!=Mood.Idle?VM.State:over?Mood.Hover:o.SleepSeconds>0&&Environment.TickCount64-activity>=1000*o.SleepSeconds?Mood.Sleep:Mood.Idle;
+        var state=near?Mood.Drop:moving?Mood.Moving:Environment.TickCount64<bounce?Mood.Click:VM.State!=Mood.Idle?VM.State:(over||nearby)?Mood.Hover:o.SleepSeconds>0&&Environment.TickCount64-activity>=1000*o.SleepSeconds?Mood.Sleep:Mood.Idle;
         if (last == state) return; last = state;if(state!=Mood.Sleep)Wake();Art.Set(o, state, o.Size);
     }
     void Apply()
@@ -377,7 +394,7 @@ class FloatWindow : Window
         ShowInTaskbar=o.Taskbar;Ui.Theme(o); Topmost = o.Topmost; Width = Height = Math.Ceiling(o.Size * 1.35);
         last = (Mood)(-1); Paint();
         if (o.Popup) clicks.Start(); else { clicks.Stop(); popup.Hide(); picked = ""; }
-        if (IsVisible) Dispatcher.InvokeAsync(() => { RestoreLocation(); if (Card.IsVisible) Native.Beside(this, Card); });
+        if (IsVisible) Dispatcher.InvokeAsync(() => { RestoreLocation(); if (Card.IsVisible) Card.RequestLayout(); });
     }
     ContextMenu Menu()
     {

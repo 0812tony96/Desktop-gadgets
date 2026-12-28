@@ -4,13 +4,13 @@ using System.Text.RegularExpressions;
 namespace FloatTranslate;
 partial class Options{
     public int Mode{get;set;}=1;
-    public bool Bubble{get;set;}=true;
-    public bool Glass{get;set;}=true;
+    public bool Bubble{get;set;}=false;
+    public bool Glass{get;set;}=false;
     public string Background{get;set;}="#F4F5FF";
     public string TextColor{get;set;}="#22213D";
     public bool CustomColors{get;set;}
-    public double CardOpacity{get;set;}=94;
-    public double Radius{get;set;}=16;
+    public double CardOpacity{get;set;}=100;
+    public double Radius{get;set;}=14;
     public string FontName{get;set;}="Microsoft JhengHei UI";
 }
 record WordInfo(string Phonetic,string Part,string Example);
@@ -46,20 +46,13 @@ static class Study{
 partial class Card{
     readonly TextBlock definition=Ui.Label("",13,"Muted");
     readonly TextBox wordBox=Ui.Box();
-    readonly StackPanel lesson=Ui.Stack(),mainFields=Ui.Stack();
-    readonly TextBlock caption=Ui.Label("漂浮翻譯",16,"Ink",true);
-    readonly System.Windows.Shapes.Path pointer=new(){Width=15,Height=24,Stretch=Stretch.Fill,VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
-    FrameworkElement headingRow=null!,bottom=null!,resultHead=null!;
-    readonly Button mini;
-    Border fields=null!;
-    Window? anchor;
+    readonly StackPanel lesson=Ui.Stack();
     string lastWordSource="";
-    bool manual;
     int query;
     void InitStudy(){
-        wordBox.MaxLength=60;
+        wordBox.MaxLength=60;wordBox.MinWidth=40;
         wordBox.TextChanged+=(_,_)=>{query++;ShowWord(Study.Local(wordBox.Text));};
-        definition.MaxHeight=84;
+        definition.MaxHeight=180;
         lesson.Children.Add(Ui.Line(wordBox,Ui.Btn("查英文字典",async()=>{
             var term=wordBox.Text.Trim();int ticket=++query;
             if(term==""||Study.First(term)!=term){definition.Text="請輸入一個英文單字。";return;}
@@ -73,27 +66,5 @@ partial class Card{
     }
     void ShowWord(WordInfo? info,bool online=false){
         definition.Text=info==null?"可輸入英文單字，或從原文選取一個詞。":info.Phonetic+"   ·   "+info.Part+"\n"+info.Example+(online?"\nWiktionary · CC BY-SA 3.0":"");
-    }
-    internal void LayoutMode(){
-        var o=vm.O;bool minimal=o.Mode==0&&vm.Output!=""&&!manual;
-        headingRow.ShowIf(!minimal);bottom.ShowIf(!minimal);mainFields.ShowIf(!minimal);resultHead.ShowIf(!minimal);
-        mini.ShowIf(minimal);lesson.ShowIf(o.Mode==2&&!minimal);
-        if(lastWordSource!=vm.Input){lastWordSource=vm.Input;wordBox.Text=Study.First(vm.Input);}
-        caption.Text=o.Bubble&&o.Skin.Character!=""?o.Skin.Character:"漂浮翻譯";
-        caption.MaxWidth=o.Width-206;caption.TextWrapping=TextWrapping.NoWrap;caption.TextTrimming=TextTrimming.CharacterEllipsis;
-        var brush=o.CustomColors?Ui.Brush(o.Background):Ui.Get("Glass");
-        var bg=brush.Clone();bg.Opacity=o.CardOpacity/100;body.Background=pointer.Fill=bg;
-        fields.Background=o.CustomColors?Brushes.Transparent:Ui.Get("Panel");
-        body.CornerRadius=new(o.Radius);
-        input.Foreground=output.Foreground=o.CustomColors?Ui.Brush(o.TextColor):Ui.Get("Ink");
-        input.FontFamily=output.FontFamily=new FontFamily(o.FontName);
-        pointer.ShowIf(o.Bubble);
-        if(IsVisible)Dispatcher.InvokeAsync(()=>{if(IsVisible){Tail();Native.Glass(this,vm.O);}},DispatcherPriority.Loaded);
-    }
-    void Tail(){
-        if(anchor==null)return;
-        bool left=Native.Bounds(anchor).Left<Native.Bounds(this).Left;
-        pointer.HorizontalAlignment=left?HorizontalAlignment.Left:HorizontalAlignment.Right;
-        pointer.Data=Geometry.Parse(left?"M15 0L1 12L15 24Z":"M0 0L14 12L0 24Z");
     }
 }

@@ -94,8 +94,8 @@ partial class Options
     public void Randomize(){
         int next=Random.Shared.Next(15+Custom.Count);Selected=next>=Selected?next+1:next;
     }
-    public double Width { get; set; } = 416;
-    public double Font { get; set; } = 17;
+    public double Width { get; set; } = 280;
+    public double Font { get; set; } = 16;
     public bool Pin { get; set; }
     public int Engine { get; set; }
     public string Key { get; set; } = "";
@@ -119,7 +119,7 @@ partial class Options
         {
             string json=File.ReadAllText(PathName);
             var o=JsonSerializer.Deserialize<Options>(json)??new();
-            using var doc=JsonDocument.Parse(json);o.Migrate(!doc.RootElement.TryGetProperty("Schema",out _));
+            using var doc=JsonDocument.Parse(json);o.Migrate(!doc.RootElement.TryGetProperty("Schema",out _));o.UpgradeCard(!doc.RootElement.TryGetProperty("InterfaceVersion",out _));
             o.Size = Math.Clamp(o.Size, 32, 200); o.Alpha = Math.Clamp(o.Alpha, 10, 100);
             return o;
         }

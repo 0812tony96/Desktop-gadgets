@@ -11,8 +11,8 @@ partial class SettingsWindow : Window
     readonly StackPanel page = new(), nav = new();
     readonly TextBlock title = Label("", 24, "Ink", true), status = Label("變更會自動儲存", 12, "Muted");
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-    readonly string[] labels = ["一般設定", "個人化造型中心", "翻譯設定", "語音設定", "歷史紀錄","系統與資料"];
-    readonly string[] icons = ["gear", "image", "text", "sound", "clock","folder"];
+    readonly string[] labels = ["一般設定", "個人化造型中心", "翻譯設定", "語音設定", "歷史紀錄","系統與資料","翻譯介面"];
+    readonly string[] icons = ["gear", "image", "text", "sound", "clock","folder","text"];
     readonly Mascot preview = new();
     readonly Border showcase = new() { Height = 148, CornerRadius = new(12), Margin = new(0, 0, 0, 12) };
     int section, slot;
@@ -35,14 +35,14 @@ partial class SettingsWindow : Window
         PreviewDragOver += (_, e) => {if(e.Data.GetDataPresent("FloatSkin"))return; e.Effects = section == 1 && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
         PreviewDrop += (_, e) => {if(e.Data.GetDataPresent("FloatSkin"))return; e.Handled = true; if (section == 1 && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0) Import(files[0]); };
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && o.ToTray) Hide(); };
-        Closed += (_, _) => { if (!host.Card.IsVisible) vm.Voice.Stop(); vm.Voice.Changed -= Feedback;vm.Saved-=Saved; };
+        Closed += (_, _) => { if (!host.Card.IsVisible) vm.Voice.Stop(); vm.Voice.Changed -= Feedback;vm.Saved-=Saved;host.Card.EndPreview(); };
         vm.Voice.Changed += Feedback;vm.Saved+=Saved;
     }
     void Saved(bool ok){if(section!=4)status.Text=ok?"已自動儲存":"無法儲存設定";}
     void Feedback(string msg) { if (section == 3) status.Text = msg != "" ? "請檢查語音包與音訊裝置" : vm.Voice.Active ? "播放中" : "變更會自動儲存"; }
     public void Navigate(int n, bool retain = false)
     {
-        var y = scroll.VerticalOffset;section=n;rail.ShowIf(n==1);
+        var y = scroll.VerticalOffset;if(n!=6&&!(n==1&&tab==3))host.Card.EndPreview();section=n;rail.ShowIf(n==1);
         if(!retain&&o.Motion)page.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.25,1,TimeSpan.FromMilliseconds(180))); title.Text = labels[n]; nav.Children.Clear(); page.Children.Clear();
         for (int i = 0; i < labels.Length; i++)
         {
@@ -53,13 +53,14 @@ partial class SettingsWindow : Window
             nav.Children.Add(b);
         }
         status.Text = "變更會自動儲存";
-        switch (n) { case 0: General(); break; case 1: Appearance(); break; case 2: TranslationPage(); break; case 3: Speech(); break; case 4: History(); break;case 5:SystemPage();break; }
+        switch (n) { case 0: General(); break; case 1: Appearance(); break; case 2: TranslationPage(); break; case 3: Speech(); break; case 4: History(); break;case 5:SystemPage();break;case 6:CardOptions();break; }
         scroll.ScrollToVerticalOffset(retain ? y : 0);
     }
     void Save()
     {
         vm.Apply(); status.Text = "儲存中…";
         if (section == 1){Track();Preview();}
+        if(section==6||section==1&&tab==3)host.Card.ShowPreview(host);
     }
     void Group(string name, params FrameworkElement[] elements)
     {
@@ -115,20 +116,6 @@ partial class SettingsWindow : Window
         Group("桌面行為", Toggle("永遠置頂", o.Topmost, x => o.Topmost = x), Toggle("鎖定圖示位置", o.Locked, x => o.Locked = x), Toggle("靠近螢幕邊緣時吸附", o.Snap, x => o.Snap = x),
               Toggle("閒置時降低透明度", o.Idle, x => o.Idle = x), Toggle("全螢幕程式執行時隱藏", o.Fullscreen, x => o.Fullscreen = x), Toggle("最小化至系統匣", o.ToTray, x => o.ToTray = x));
         Group("語言", Help("介面使用繁體中文（台灣）。"), LanguageChoice(true), LanguageChoice(false));
-    }
-    void CardOptions(){
-        var fonts=Fonts.SystemFontFamilies.Select(f=>f.Source).OrderBy(x=>x).ToArray();
-        Group("顯示方式",Choose("卡片模式",["極簡模式","標準模式","學習模式"],o.Mode,x=>o.Mode=x),
-            Toggle("角色對話泡泡",o.Bubble,x=>o.Bubble=x),Toggle("毛玻璃背景",o.Glass,x=>o.Glass=x),
-            Choose("字型",fonts,Array.IndexOf(fonts,o.FontName),i=>o.FontName=fonts[i]),
-            Scale("圓角",o.Radius,0,36,1,x=>o.Radius=x," px"),
-            Scale("背景不透明度",o.CardOpacity,10,100,1,x=>o.CardOpacity=x,"%"),
-            Toggle("使用自訂顏色",o.CustomColors,x=>o.CustomColors=x),
-            TextField("背景色碼",o.Background,x=>o.Background=x,true),TextField("文字色碼",o.TextColor,x=>o.TextColor=x,true),
-            Scale("顯示時間",o.Seconds,0,120,1,x=>o.Seconds=x," 秒"),
-            Btn("預覽翻譯卡片",()=>host.Card.Open(host,false),"text"));
-        Group("翻譯卡片", Choose("顯示模式", ["跟隨系統", "淺色", "深色"], o.Theme, i => o.Theme = i), Choose("主題色", ["鳶尾紫", "潮汐綠", "莓果紅", "湖水藍"], o.Accent, i => o.Accent = i),
-              Scale("文字大小", o.Font, 12, 28, 1, x => o.Font = x, " px"), Scale("卡片寬度", o.Width, 350, 680, 2, x => o.Width = x, " px"), Toggle("釘選卡片", o.Pin, x => o.Pin = x));
     }
     void SelectFile(bool add)
     {
