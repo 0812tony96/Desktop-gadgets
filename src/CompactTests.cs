@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace FloatTranslate;
 partial class Card{
     internal bool FitsControls(){
-        var buttons=new[]{star,more,preferences,pin,close,go}.Where(b=>b.IsVisible).ToArray();
+        var buttons=new[]{star,more,pin,close,go}.Where(b=>b.IsVisible).ToArray();
         var rects=buttons.Select(b=>new Rect(b.TranslatePoint(new Point(),this),b.RenderSize)).ToArray();
         return rects.All(r=>r.Left>=0&&r.Top>=0&&r.Right<=ActualWidth+1&&r.Bottom<=ActualHeight+1)
             &&rects.All(r=>rects.Where(other=>other!=r).All(t=>Rect.Intersect(r,t).IsEmpty||Rect.Intersect(r,t).Width<1));
@@ -35,7 +35,7 @@ static partial class Checks{
         m.O.Assign(new Options{Hotkey="Ctrl+Alt+F9"});
         var w=new FloatWindow(m,true);
         w.Show();await Task.Delay(180);
-        await CompactTests(w);w.Finish();
+        await CompactTests(w);await ExperienceTests(w,false);w.Finish();
         if(File.ReadAllLines(Report).Any(s=>s.StartsWith("FAIL")))throw new Exception("Layout regression");
     }
     static async Task CompactTests(FloatWindow w){

@@ -28,6 +28,7 @@ interface ISpeech : IDisposable
 {
     event Action<string>? Changed;
     bool Active { get; }
+    bool? Original {get;}
     bool Paused { get; }
     Task Say(string text, string language);
     Task Play(params Utterance[] sequence);
@@ -80,7 +81,9 @@ class OfflineVoice(Options settings) : ISpeech
     MediaSource? media;
     IRandomAccessStream? stream;
     int generation;
+    internal double Speed=>player?.PlaybackSession.PlaybackRate??0;
     public double Played => player?.PlaybackSession.Position.TotalMilliseconds ?? 0;
+    public bool? Original=>current?.Original;
     public bool Active=>current!=null;
     public bool Paused { get; private set; }
     readonly Dispatcher ui = Dispatcher.CurrentDispatcher;
@@ -139,7 +142,8 @@ class OfflineVoice(Options settings) : ISpeech
         if(player==null||current==null)return;
         var profile=settings.Profile(current.Language);
         player.Volume=profile.Volume/100;
-        player.PlaybackSession.PlaybackRate=current.Slow?.6:profile.Rate;
+        double rate=current.Original is bool src?settings.SpeechRates[src?0:1]:0;
+        player.PlaybackSession.PlaybackRate=current.Slow?.6:rate>0?rate:profile.Rate;
     }
     public void Pause(){
         if(!Active)return;
@@ -174,7 +178,7 @@ class TranslatorViewModel : INotifyPropertyChanged, IDisposable
     }
     public string Output { get => output; private set { output = value; Notify(); } }
     public long Row;
-    public bool Star, Busy;
+    public bool Star, Busy, Failed;
     public Mood State;
     int revision, animation;
     CancellationTokenSource? request;
@@ -202,7 +206,7 @@ class TranslatorViewModel : INotifyPropertyChanged, IDisposable
     }
     public void Invalidate()
     {
-        revision++; request?.Cancel(); Busy = false; Row = 0; Star = false; Notice = ""; Output = ""; Detected = From; Voice.Stop();
+        revision++; request?.Cancel(); Busy = Failed = false; Row = 0; Star = false; Notice = ""; Output = ""; Detected = From; Voice.Stop();
     }
     public async void SetMood(Mood m)
     {
@@ -245,7 +249,7 @@ class TranslatorViewModel : INotifyPropertyChanged, IDisposable
         }
         catch (Exception ex)
         {
-            if (version == revision) { Busy = false; Notice = Translation.Error(ex); SetMood(Mood.Error); }
+            if (version == revision) { Busy = false; Failed=true; Notice = Translation.Error(ex); SetMood(Mood.Error); }
         }
         finally { if (request == cts) request = null; }
     }

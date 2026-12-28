@@ -113,6 +113,7 @@ partial class SettingsWindow : Window
         };
         Group("啟動翻譯", Line(Label("全域快捷鍵"), hot), info, Toggle("反白後在滑鼠旁顯示翻譯按鈕", o.Popup, x => o.Popup = x),
               Help("浮動按鈕使用 Windows 協助工具讀取選取範圍，點擊才送出。快捷鍵必要時會模擬 Ctrl+C，並在剪貼簿未被更動時還原。"));
+        GestureOptions();
         Group("桌面行為", Toggle("永遠置頂", o.Topmost, x => o.Topmost = x), Toggle("鎖定圖示位置", o.Locked, x => o.Locked = x), Toggle("靠近螢幕邊緣時吸附", o.Snap, x => o.Snap = x),
               Toggle("閒置時降低透明度", o.Idle, x => o.Idle = x), Toggle("全螢幕程式執行時隱藏", o.Fullscreen, x => o.Fullscreen = x), Toggle("最小化至系統匣", o.ToTray, x => o.ToTray = x));
         Group("語言", Help("介面使用繁體中文（台灣）。"), LanguageChoice(true), LanguageChoice(false));

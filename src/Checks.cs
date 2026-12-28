@@ -150,6 +150,7 @@ static partial class Checks
         }
         await V2(w);
         await CompactTests(w);
+        await ExperienceTests(w,true);
         o.Save(); w.Finish();File.WriteAllText(Paths.FileAt("compact-v3.txt"),"1");
         Log("DONE");
         if (File.ReadAllLines(Report).Any(s => s.StartsWith("FAIL"))) throw new Exception("Regression failed");

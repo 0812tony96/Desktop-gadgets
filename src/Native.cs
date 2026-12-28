@@ -32,10 +32,11 @@ static class Native
     static int Clip(int x, int min, int max, bool snap) => x <= min + (snap ? 16 : 0) ? min : x >= max - (snap ? 16 : 0) ? Math.Max(min, max) : x;
     public static D.Point Fit(D.Rectangle area, int x, int y, int w, int h, bool snap = false) => new(Clip(x, area.Left, area.Right - w, snap), Clip(y, area.Top, area.Bottom - h, snap));
     public static void Move(Window w, D.Point p) => SetWindowPos(Handle(w), 0, p.X, p.Y, 0, 0, 0x15);
-    public static D.Point Placement(D.Rectangle a,D.Rectangle work,int w,int h,int gap=0,int direction=0)
+    public static D.Point Placement(D.Rectangle a,D.Rectangle work,int w,int h,int gap=0,int direction=0,int alignment=1)
     {
+        int y=alignment switch{0=>a.Top,2=>a.Bottom-h,_=>a.Top+(a.Height-h)/2};
         var choices=new[]{
-            new D.Point(a.Right+gap,a.Top+(a.Height-h)/2),new D.Point(a.Left-gap-w,a.Top+(a.Height-h)/2),
+            new D.Point(a.Right+gap,y),new D.Point(a.Left-gap-w,y),
             new D.Point(a.Left+(a.Width-w)/2,a.Bottom+gap),new D.Point(a.Left+(a.Width-w)/2,a.Top-h-gap)};
         var order=direction switch{2=>new[]{1,0,2,3},3=>new[]{2,3,0,1},4=>new[]{3,2,0,1},_=>new[]{0,1,2,3}};
         var avoid=D.Rectangle.Inflate(a,gap,gap);
@@ -144,7 +145,7 @@ static class Native
     }
 }
 
-class FloatWindow : Window
+partial class FloatWindow : Window
 {
     public readonly TranslatorViewModel VM;
     public readonly Card Card;
@@ -197,32 +198,34 @@ class FloatWindow : Window
         ContextMenu = Menu();
         MouseEnter += (_, _) => { over = true; Wake(); Paint(); };
         MouseLeave += (_, _) => { over = false; Wake(); Paint(); };
-        MouseLeftButtonDown += (_, _) => { start = Forms.Cursor.Position; origin = Native.Bounds(this).Location; pressed = true; moving = false; CaptureMouse(); };
+        SetupActions();
+        MouseLeftButtonDown += (_, e) => { Press(e);start = Forms.Cursor.Position; origin = Native.Bounds(this).Location; pressed = true; moving = false; CaptureMouse(); };
         MouseMove += (_, _) =>
         {
             if (!pressed || o.Locked) return; var p = Forms.Cursor.Position;
             int x = p.X - start.X, y = p.Y - start.Y; if (!moving && Math.Abs(x) + Math.Abs(y) < 5) return;
             moving=true;Paint();var b = Native.Bounds(this);
             Native.Move(this, Native.Fit(Native.Work(p), origin.X + x, origin.Y + y, b.Width, b.Height, o.Snap));
+            if(Card.IsVisible)Card.OnPetMove(this);
         };
         MouseLeftButtonUp += (_, _) =>
         {
             if (!pressed) return; pressed = false; ReleaseMouseCapture();
-            if(moving){moving=false;Remember();if(Card.IsVisible)Native.Beside(this,Card);}
-            else{bounce=Environment.TickCount64+(long)(310/o.Speed); Card.Open(this,true);Dispatcher.InvokeAsync(async()=>{await Task.Delay((int)(320/o.Speed));Paint();});}
+            if(moving){moving=false;Remember();if(Card.IsVisible)Card.OnPetMove(this);}
+            else{bounce=Environment.TickCount64+(long)(310/o.Speed); ClickAction();Dispatcher.InvokeAsync(async()=>{await Task.Delay((int)(320/o.Speed));Paint();});}
             Wake();Paint();
         };
         LostMouseCapture+=(_,_)=>{if(pressed){pressed=moving=false;Paint();}};
         PreviewDragEnter += Drag;
         PreviewDragOver += Drag;
-        PreviewDragLeave += (_, _) => { near = false; Paint(); };
+        PreviewDragLeave += (_, _) => Feedback(false);
         PreviewDrop += (_, e) =>
         {
-            near = false;
-            Paint();
-            e.Handled = true;
-            e.Effects = e.AllowedEffects.HasFlag(DragDropEffects.Copy) && Accept(e.Data)
-                ? DragDropEffects.Copy : DragDropEffects.None;
+            Feedback(false);
+            e.Handled=true;
+            bool ok=e.AllowedEffects.HasFlag(DragDropEffects.Copy)&&Accept(e.Data);
+            e.Effects=ok?DragDropEffects.Copy:DragDropEffects.None;
+            if(!ok)Dispatcher.InvokeAsync(()=>Problem("無法讀取拖入內容，請改用反白文字或貼上。"));
         };
         var btn = Ui.Btn("翻譯", () => { popup!.Hide(); Submit(picked); picked = ""; }, "text", true);
         popup = new Window { AllowsTransparency = true, Background = Brushes.Transparent, ShowActivated = false, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Topmost = true, SizeToContent = SizeToContent.WidthAndHeight, Content = btn };
@@ -275,7 +278,7 @@ class FloatWindow : Window
     void Balloon(string msg) => tray.ShowBalloonTip(3000, "漂浮翻譯", msg, Forms.ToolTipIcon.Info);
     public void Finish()
     {
-        monitor.Stop(); clicks.Stop(); tray.Visible = false; tray.ContextMenuStrip?.Dispose();tray.Icon?.Dispose();tray.Dispose();Native.UnregisterHotKey(Native.Handle(this),72); Native.UnregisterHotKey(Native.Handle(this), 71); VM.Dispose();
+        single.Stop();Feedback(false);monitor.Stop(); clicks.Stop(); tray.Visible = false; tray.ContextMenuStrip?.Dispose();tray.Icon?.Dispose();tray.Dispose();Native.UnregisterHotKey(Native.Handle(this),72); Native.UnregisterHotKey(Native.Handle(this), 71); VM.Dispose();
     }
     public void Exit() { App.Exiting = true; Remember(); Finish(); Application.Current.Shutdown(); }
     void Remember()
@@ -328,10 +331,10 @@ class FloatWindow : Window
         bool ok = false;
         try { ok = e.AllowedEffects.HasFlag(DragDropEffects.Copy) && TextFormats.Any(f => e.Data.GetDataPresent(f, false)); }
         catch (System.Runtime.InteropServices.COMException) { }
-        if (near != ok) { near = ok; Wake(); Paint(); }
+        Feedback(true,ok);
         e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true;
     }
-    static readonly string[] TextFormats = [DataFormats.UnicodeText, DataFormats.StringFormat, "text/plain;charset=utf-8", "text/plain", DataFormats.Text, DataFormats.Html];
+    static readonly string[] TextFormats = [DataFormats.UnicodeText, DataFormats.StringFormat, "text/plain;charset=utf-8", "text/plain", DataFormats.Text, DataFormats.Html, "text/html"];
     internal static string? ReadDrop(IDataObject obj)
     {
         foreach (var format in TextFormats)
@@ -349,15 +352,22 @@ class FloatWindow : Window
                 };
                 if (string.IsNullOrWhiteSpace(text)) continue;
                 text = text.TrimEnd('\0');
-                if (format == DataFormats.Html)
+                if (format == DataFormats.Html || format=="text/html")
                 {
                     const string start = "<!--StartFragment-->";
                     int i = text.IndexOf(start, StringComparison.OrdinalIgnoreCase);
-                    if (i < 0) continue;
-                    i += start.Length;
-                    int j = text.IndexOf("<!--EndFragment-->", i, StringComparison.OrdinalIgnoreCase);
-                    if (j <= i) continue;
-                    var fragment = text[i..j];
+                    string fragment=text;
+                    if(i>=0){
+                        i+=start.Length;
+                        int j=text.IndexOf("<!--EndFragment-->",i,StringComparison.OrdinalIgnoreCase);
+                        if(j<=i)continue;
+                        fragment=text[i..j];
+                    }else if(text.StartsWith("Version:",StringComparison.OrdinalIgnoreCase)){
+                        var offsets=System.Text.RegularExpressions.Regex.Match(text,@"StartFragment:\s*(\d+)\s+EndFragment:\s*(\d+)");
+                        var data=Encoding.UTF8.GetBytes(text);
+                        if(!int.TryParse(offsets.Groups[1].Value,out int first)||!int.TryParse(offsets.Groups[2].Value,out int end)||first<0||end<=first||end>data.Length)continue;
+                        fragment=Encoding.UTF8.GetString(data,first,end-first);
+                    }
                     var visible = System.Text.RegularExpressions.Regex.Replace(fragment, @"<[^>]*>", " ",
                         System.Text.RegularExpressions.RegexOptions.NonBacktracking);
                     text = System.Net.WebUtility.HtmlDecode(visible).Trim();
@@ -373,7 +383,7 @@ class FloatWindow : Window
         // Copy the payload before returning to OLE, then show the card after the drag loop.
         var text = ReadDrop(obj);
         if (text == null) return false;
-        Dispatcher.InvokeAsync(() => Submit(text), System.Windows.Threading.DispatcherPriority.Background);
+        Dispatcher.InvokeAsync(() => Submit(text), System.Windows.Threading.DispatcherPriority.Normal);
         return true;
     }
     public void Submit(string s)

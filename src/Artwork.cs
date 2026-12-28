@@ -195,6 +195,32 @@ class Mascot : Grid
         moon.Margin=new(0,size*.08,size*.12,0);moon.ShowIf(state==Mood.Sleep&&!o.Static);
         pulse.Interval=TimeSpan.FromMilliseconds(Delay(95));Animate();
     }
+    // Measure the unanimated image after its crop, scale, mask and rotation.
+    // Ignore transient embellishments and transparent canvas padding.
+    (string,bool,Rect,Rect,Matrix,CornerRadius,Thickness,double) lastShape;
+    Rect ink;
+    public Rect Ink(){
+        var key=(current,cut,image.Viewport,image.Viewbox,image.RelativeTransform.Value,tile.CornerRadius,tile.BorderThickness,tile.Width);
+        if(key==lastShape)return ink;
+        lastShape=key;
+        const int n=160;
+        var brush=image.CloneCurrentValue();brush.ImageSource=source!.Images[0];
+        var visual=new DrawingVisual();
+        using(var dc=visual.RenderOpen()){
+            double radius=tile.CornerRadius.TopLeft*n/tile.Width;
+            dc.DrawRoundedRectangle(brush,null,new Rect(0,0,n,n),radius,radius);
+        }
+        var bmp=new RenderTargetBitmap(n,n,96,96,PixelFormats.Pbgra32);
+        bmp.Render(visual);var pixels=new byte[n*n*4];bmp.CopyPixels(pixels,n*4,0);
+        int l=n,t=n,r=-1,b=-1;
+        for(int y=0;y<n;y++)for(int x=0;x<n;x++){
+            if(pixels[4*(n*y+x)+3]<32)continue;
+            l=Math.Min(l,x);r=Math.Max(r,x);t=Math.Min(t,y);b=Math.Max(b,y);
+        }
+        if(r<0||tile.BorderThickness.Left>0){l=t=0;r=b=n-1;}
+        double s=tile.Width/n,p=(Width-tile.Width)/2;
+        return ink=new(p+l*s,p+t*s,(r+1-l)*s,(b+1-t)*s);
+    }
     void Animate()
     {
         frames.Stop();pulse.Stop();
@@ -205,7 +231,7 @@ class Mascot : Grid
         wave.Visibility = mood is Mood.Speaking or Mood.Busy ? Visibility.Visible : Visibility.Collapsed;
         if (shown && motion && wave.Visibility == Visibility.Visible) pulse.Start();
         foreach (var property in new[] { TranslateTransform.XProperty, TranslateTransform.YProperty }) offset.BeginAnimation(property, null);
-        double zoom = motion ? mood == Mood.Drop ? 1.16 : mood == Mood.Hover ? 1.09 : mood==Mood.Click&&effect==2?.86:mood==Mood.Sleep?.91:1 : 1;
+        double zoom = motion ? mood == Mood.Drop ? 1.10 : mood == Mood.Hover ? 1.09 : mood==Mood.Click&&effect==2?.86:mood==Mood.Sleep?.91:1 : 1;
         foreach (var p in new[] { ScaleTransform.ScaleXProperty, ScaleTransform.ScaleYProperty })
         {
             var a = new DoubleAnimation(zoom, TimeSpan.FromMilliseconds(Delay(160))) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } };
@@ -218,7 +244,7 @@ class Mascot : Grid
             RepeatBehavior = mood==Mood.Click?new RepeatBehavior(1):mood is Mood.Error or Mood.Done ? new RepeatBehavior(3) : RepeatBehavior.Forever,
             EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
         };
-        Timeline.SetDesiredFrameRate(anim,battery?7:mood==Mood.Idle?12:30);
+        Timeline.SetDesiredFrameRate(anim,battery?6:mood==Mood.Idle?9:30);
         offset.BeginAnimation(mood == Mood.Error ? TranslateTransform.XProperty : TranslateTransform.YProperty, anim);
     }
 }
