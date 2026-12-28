@@ -88,7 +88,7 @@ static partial class Checks{
         long Working(){p.Refresh();return p.WorkingSet64/1048576;}
         var start=Working();
         for(int i=0;i<300;i++){o.Selected=i%16;w.Art.Set(o,(Mood)(i%10),76);if(i%15==0)await Task.Delay(15);}
-        o.Selected=0;m.Apply();await Task.Delay(500);GC.Collect();GC.WaitForPendingFinalizers();GC.Collect();
+        o.Selected=0;m.Apply();await Task.Delay(500);
         long used=Working();var cpu=p.TotalProcessorTime;var sw=Stopwatch.StartNew();w.Card.Hide();await Task.Delay(3500);
         Log($"PERF before/after 300 changes {start}/{used} MiB; idle {100*(p.TotalProcessorTime-cpu).TotalMilliseconds/sw.ElapsedMilliseconds/Environment.ProcessorCount:F2}% of {Environment.ProcessorCount} logical CPUs, {Working()} MiB");
         Check(true,"300 state switches + idle sampling");

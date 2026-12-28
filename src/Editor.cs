@@ -21,13 +21,13 @@ partial class Skin{
     }
 }
 static partial class Artwork{
-    static readonly Dictionary<string,Frames> masks=new();
     public static Frames Process(string id,bool cut){
-        var source=Cached(id);
-        if(!cut)return source;
-        if(masks.TryGetValue(id,out var found))return found;
-        if(masks.Count>=2)masks.Remove(masks.Keys.First());
-        return masks[id]=new(source.Images.Select(Transparent).ToArray(),source.Delays);
+        if(!cut)return Cached(id);
+        string path=Local(id);
+        return Fetch("mask:"+path+File.GetLastWriteTimeUtc(path).Ticks,()=>{
+            var source=Cached(id);
+            return new(source.Images.Select(Transparent).ToArray(),source.Delays);
+        });
     }
     // Flood only edge-connected pixels near the most frequent border colour.
     internal static BitmapSource Transparent(BitmapSource source){

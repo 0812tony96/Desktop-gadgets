@@ -158,11 +158,19 @@ class OfflineVoice(Options settings) : ISpeech
     public void Dispose()=>Stop();
 }
 
-class TranslatorViewModel : INotifyPropertyChanged, IDisposable
+partial class TranslatorViewModel : INotifyPropertyChanged, IDisposable
 {
     public readonly Options O = Options.Load();
-    public readonly Archive Archive = new();
-    public readonly ISpeech Voice;
+    Archive? archive;
+    ISpeech? speech;
+    public Archive Archive{
+        get{
+            if(archive==null){archive=new();archive.Changed+=SyncArchive;}
+            return archive;
+        }
+    }
+    public ISpeech Voice=>speech??=CreateVoice();
+    internal bool VoiceLoaded=>speech!=null;
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? Render;
     public event Action? Completed;
@@ -181,6 +189,7 @@ class TranslatorViewModel : INotifyPropertyChanged, IDisposable
     public bool Star, Busy, Failed;
     public Mood State;
     int revision, animation;
+    internal int Revision=>revision;
     CancellationTokenSource? request;
     readonly DispatcherTimer saveTimer=new(){Interval=TimeSpan.FromMilliseconds(300)};
     public event Action<bool>? Saved;
@@ -191,22 +200,26 @@ class TranslatorViewModel : INotifyPropertyChanged, IDisposable
     }
     public TranslatorViewModel()
     {
-        saveTimer.Tick+=(_,_)=>Flush();From = O.From; To = O.To; Voice = new OfflineVoice(O);
-        Voice.Changed += msg =>
+        saveTimer.Tick+=(_,_)=>Flush();From = O.From; To = O.To;
+    }
+    ISpeech CreateVoice(){
+        var voice=new OfflineVoice(O);
+        voice.Changed += msg =>
         {
             if (msg != "") Notice = msg;
             SetMood(Voice.Active && !Voice.Paused ? Mood.Speaking : Busy ? Mood.Busy : Mood.Idle);
         };
+        return voice;
     }
     public void Notify([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new(name));
     public void Apply()
     {
         saveTimer.Stop();saveTimer.Start();
-        Voice.Update(); SettingsChanged?.Invoke(); Render?.Invoke();
+        speech?.Update(); SettingsChanged?.Invoke(); Render?.Invoke();
     }
     public void Invalidate()
     {
-        revision++; request?.Cancel(); Busy = Failed = false; Row = 0; Star = false; Notice = ""; Output = ""; Detected = From; Voice.Stop();
+        revision++; request?.Cancel();pending=default; Busy = Failed = false; Row = 0; Star = false; Notice = ""; Output = ""; Detected = From; if(speech!=null)speech.Stop();else SetMood(Mood.Idle);
     }
     public async void SetMood(Mood m)
     {
@@ -218,6 +231,11 @@ class TranslatorViewModel : INotifyPropertyChanged, IDisposable
     }
     public void Restore(Entry e)
     {
+        if(e.Id>0){
+            var stored=Archive.Record(e.Id);
+            if(stored==null||stored.Input!=e.Input||stored.Output!=e.Output)return;
+            e=stored;
+        }
         Input = e.Input; Invalidate(); Detected = From = e.From; To = e.To; Output = e.Output; Row = e.Id; Star = e.Star; Render?.Invoke();
     }
     public void Swap()
@@ -227,7 +245,7 @@ class TranslatorViewModel : INotifyPropertyChanged, IDisposable
         if (prev != "") Input = prev; Invalidate();
     }
     (string,string,string,int) pending;
-    public async Task Translate(ITranslator? engine = null)
+    public async Task Translate(ITranslator? engine = null,bool ocr=false)
     {
         if(Busy&&pending==(Input,From,To,O.Engine))return;
         Invalidate();pending=(Input,From,To,O.Engine);
@@ -241,8 +259,9 @@ class TranslatorViewModel : INotifyPropertyChanged, IDisposable
             if (version != revision) return;
             Detected = r.Code;if(r.Backup)Notice="已使用你允許的備用翻譯服務。"; Output = r.Text;
             if (O.History) try { Row = Archive.Add(Detected, To, Input, Output); } catch { Notice = "翻譯完成，但無法寫入本機紀錄。"; }
-            Busy = false; SetMood(Mood.Done); Completed?.Invoke();
-            if(O.AutoRead!=0){
+            Busy = false; RecordResult(); SetMood(Mood.Done); Completed?.Invoke();
+            if(ocr&&O.OcrSpeak)await Speak(true);
+            else if(O.AutoRead!=0){
                 var a=new Utterance(Input,Detected,true);var b=new Utterance(Output,To,false);
                 await Voice.Play(O.AutoRead switch {1=>[a],2=>[b],3=>[a,b],_=>[a,b,a]});
             }
@@ -261,9 +280,13 @@ class TranslatorViewModel : INotifyPropertyChanged, IDisposable
     public void Favorite()
     {
         if (Output == "") return;
-        if (Row == 0) Row = Archive.Add(Detected, To, Input, Output, true);
-        else Archive.Mark(Row, !Star);
-        Star = !Star; Render?.Invoke();
+        try{
+            if(Row!=0){Archive.Mark(Row,!Star);return;}
+            if(!O.History&&MessageBox.Show("紀錄儲存已關閉。要將這一筆原文與譯文明確儲存到本機收藏嗎？","儲存收藏",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+            Row=Archive.Add(Detected,To,Input,Output,true);
+            Star=true;unsaved=null;HistoryChanged?.Invoke();
+        }catch{Notice="無法更新收藏，請檢查資料庫權限。";}
+        Refresh();
     }
-    public void Dispose() { revision++;if(saveTimer.IsEnabled)Flush(); request?.Cancel(); Voice.Dispose(); Archive.Dispose(); }
+    public void Dispose() { revision++;if(saveTimer.IsEnabled)Flush(); request?.Cancel(); if(archive!=null){archive.Changed-=SyncArchive;archive.Dispose();}speech?.Dispose(); }
 }

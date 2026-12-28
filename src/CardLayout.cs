@@ -16,6 +16,7 @@ partial class Card
         queued=true;Dispatcher.InvokeAsync(()=>{queued=false;if(IsVisible&&!editing)Reflow();},DispatcherPriority.Loaded);
     }
     public void OnPetMove(Window owner){
+        foldOrigin=null;
         if(!O.FollowPet||O.FixedCard){
             detached??=Native.Bounds(this).Location;
             if(O.Bubble)RequestLayout();
@@ -87,7 +88,7 @@ partial class Card
                       (int)Math.Round(ink.Width*factor),(int)Math.Round(ink.Height*factor));
             }
             var center=new D.Point(a.Left+a.Width/2,a.Top+a.Height/2);
-            D.Point? pos=detached??(O.FixedCard&&O.CardX is int x&&O.CardY is int y?new D.Point(x,y):null);
+            D.Point? pos=detached??(O.FixedCard&&O.CardX is int x&&O.CardY is int y?new D.Point(x,y):foldOrigin);
             var bounds=editing?work:Native.Work(pos??center);
             double k=VisualTreeHelper.GetDpi(this).DpiScaleX;
             double maxH=bounds.Height/k;
@@ -110,7 +111,7 @@ partial class Card
             swap.Background=bg;
             FitText();
             bool auto=tiny||preset.Automatic;
-            double min=Minimal?42:140;
+            double min=Minimal?42:CanFold?106+toolSlot.Height:140;
             double limit=auto?Math.Max(min,maxH*.6):Math.Clamp(preset.Height,min,Math.Max(min,maxH));
             MinHeight=min;MaxHeight=limit;
             SizeToContent=SizeToContent.Manual;
@@ -210,7 +211,7 @@ partial class Card
         LostMouseCapture+=(_,_)=>{if(editing)FinishResize();};
     }
     internal void BeginResize(Edge hit,D.Point at){
-        initial=Native.Bounds(this);origin=at;edge=hit;editing=true;
+        foldOrigin=null;initial=Native.Bounds(this);origin=at;edge=hit;editing=true;
         work=Native.Work(at);scale=VisualTreeHelper.GetDpi(this).DpiScaleX;
     }
     internal void ResizeTo(D.Point at){

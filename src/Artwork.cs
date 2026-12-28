@@ -13,16 +13,37 @@ static partial class Artwork
 {
     public static string[] Names = ["雪糰白貓", "奶油柴犬", "小幽靈", "迷你機器人", "星海水母", "薄荷史萊姆", "透明玻璃球", "極簡翻譯","柚子水豚","暮夜黑貓","楓糖小狐","雪地企鵝","小小恐龍","棉花糖雲","星際旅人","紫晶小龍"];
     public static string[] States = ["待機", "滑鼠移入", "拖曳靠近", "翻譯中", "翻譯完成", "語音朗讀", "翻譯失敗","睡眠中","拖動角色","點擊互動"];
-    static readonly Dictionary<int, Frames> Builtin = new();
-    public static Frames Theme(int n)
-    {
-        if (!Builtin.TryGetValue(n, out var f))
-        {
-            using var s = typeof(Artwork).Assembly.GetManifestResourceStream(n + ".svg")!;
-            using var bmp = Vector(s); f = new([Raster(bmp, 400)], [0]); Builtin[n] = f;
+    // The active mascot owns its animation. Cache only still frames and charge
+    // actual pixel stride, with one budget shared by themes, imports and cutouts.
+    const long Capacity=16*1024*1024;
+    static readonly Dictionary<string,(Frames value,long bytes,long used)> recent=new();
+    static long clock;
+    internal static long CachedBytes {get{lock(recent)return recent.Values.Sum(x=>x.bytes);}}
+    public static void Trim(){lock(recent)recent.Clear();}
+    static Frames Fetch(string key,Func<Frames> decode){
+        lock(recent)if(recent.TryGetValue(key,out var hit)){
+            recent[key]=(hit.value,hit.bytes,++clock);return hit.value;
         }
-        return f;
+        var frames=decode();
+        if(frames.Images.Length>1)return frames;
+        long bytes=frames.Images.Sum(b=>((long)b.PixelWidth*b.Format.BitsPerPixel+31)/32*4*b.PixelHeight);
+        if(bytes>Capacity)return frames;
+        lock(recent){
+            while(recent.Count>=64||CachedBytes+bytes>Capacity)recent.Remove(recent.MinBy(x=>x.Value.used).Key);
+            recent[key]=(frames,bytes,++clock);
+        }
+        return frames;
     }
+    public static Frames Theme(int n)=>Fetch("@"+n,()=>{
+        using var stream=typeof(Artwork).Assembly.GetManifestResourceStream(n+".png");
+        if(stream!=null){
+            var bitmap=new BitmapImage();
+            bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.StreamSource=stream;bitmap.EndInit();bitmap.Freeze();
+            return new([bitmap],[0]);
+        }
+        using var s=typeof(Artwork).Assembly.GetManifestResourceStream(n+".svg")!;
+        using var bmp=Vector(s);return new([Raster(bmp,400)],[0]);
+    });
     public static D.Bitmap Vector(Stream s)
     {
         using var reader = XmlReader.Create(s, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 600000 });
@@ -110,19 +131,13 @@ static partial class Artwork
         var temp=Local(Guid.NewGuid().ToString("N")+ext);
         try{File.WriteAllBytes(temp,bytes);Read(temp);File.Move(temp,dest,true);return name;}finally{File.Delete(temp);}
     }
-    static readonly Dictionary<string,Frames> recent=new();
     public static Frames Cached(string name){
-        string path=Local(name);var key=path+File.GetLastWriteTimeUtc(path).Ticks;
-        lock(recent){
-            if(recent.TryGetValue(key,out var frames))return frames;
-            frames=Read(path);
-            long Cost(Frames f)=>f.Images.Sum(b=>(long)b.PixelWidth*b.PixelHeight);
-            while(recent.Count>0&&(recent.Count>=24||recent.Values.Sum(Cost)+Cost(frames)>18000000))recent.Remove(recent.Keys.First());
-            return recent[key]=frames;
-        }
+        string path=Local(name);
+        return Fetch(path+File.GetLastWriteTimeUtc(path).Ticks,()=>Read(path));
     }
     public static void Release(Options o,string name){
         if(o.Custom.Any(s=>s.Files.Values.Contains(name,StringComparer.OrdinalIgnoreCase)))return;
+        lock(recent)foreach(string key in recent.Keys.Where(k=>k.Contains(Local(name),StringComparison.OrdinalIgnoreCase)).ToArray())recent.Remove(key);
         if(Regex.IsMatch(name,@"^(?:[A-Fa-f0-9]{32}|[A-Fa-f0-9]{64})\.(?:png|gif|jpe?g|svg|webp)$"))try{File.Delete(Local(name));}catch{}
     }
 }
@@ -159,14 +174,22 @@ class Mascot : Grid
         frames.Tick += (_, _) => { if (source != null) { frame = (frame + 1) % source.Images.Length; image.ImageSource = source.Images[frame]; frames.Interval = TimeSpan.FromMilliseconds(Delay(source.Delays[frame])); } };
         pulse.Interval = TimeSpan.FromMilliseconds(95);
         pulse.Tick += (_, _) => { phase++; for (int i = 0; i < 5; i++) ((Border)wave.Children[i]).Height = 5 + (mood == Mood.Speaking ? Math.Abs(13 * Math.Sin(phase * .65 + i)) : ((phase / 2) % 5 == i ? 6 : 0)); };
-        IsVisibleChanged += (_, _) => { shown = IsVisible; Animate(); };
+        IsVisibleChanged += (_, _) => {
+            shown=IsVisible;
+            if(!shown&&source?.Images.Length>1){source=null;image.ImageSource=null;}
+            if(shown&&source==null&&current!=""&&!current.StartsWith('@')){
+                try{source=Artwork.Process(current,cut);}catch{source=Artwork.Theme(0);Missing=true;}
+                image.ImageSource=source.Images[frame=0];
+            }
+            Animate();
+        };
     }
     public void Set(Options o, Mood state, double size)
     {
         Width = Height = size * 1.35; tile.Width = tile.Height = size;
         var skin = o.Skin;
         string id = o.Selected < 16 ? "@" + o.Selected : skin.Files.GetValueOrDefault((int)state, skin.Files.GetValueOrDefault(0, ""));
-        if (current != id||skin.Cut!=cut||Missing)
+        if (source==null||current != id||skin.Cut!=cut||Missing)
         {
             current = id; cut=skin.Cut; Missing = false;
             try { source = o.Selected < 16 ? Artwork.Theme(o.Selected) : Artwork.Process(id,skin.Cut); }

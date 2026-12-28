@@ -11,8 +11,8 @@ partial class SettingsWindow : Window
     readonly StackPanel page = new(), nav = new();
     readonly TextBlock title = Label("", 24, "Ink", true), status = Label("變更會自動儲存", 12, "Muted");
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-    readonly string[] labels = ["一般設定", "個人化造型中心", "翻譯設定", "語音設定", "歷史紀錄","系統與資料","翻譯介面"];
-    readonly string[] icons = ["gear", "image", "text", "sound", "clock","folder","text"];
+    readonly string[] labels = ["一般設定", "個人化造型中心", "翻譯設定", "語音設定", "歷史紀錄","系統與資料","翻譯介面","螢幕辨識","快捷鍵中心","關於與更新"];
+    readonly string[] icons = ["gear", "image", "text", "sound", "clock","folder","text","expand","check","reload"];
     readonly Mascot preview = new();
     readonly Border showcase = new() { Height = 148, CornerRadius = new(12), Margin = new(0, 0, 0, 12) };
     int section, slot;
@@ -27,22 +27,23 @@ partial class SettingsWindow : Window
         var side = new Border { Width = 178, Padding = new(13, 20, 13, 14), Child = Stack(brand, nav) }.Res(Border.BackgroundProperty, "Panel");
         var top = Line(title, status); top.Margin = new(24, 22, 26, 14);
         page.Margin = new(24, 0, 24, 24); scroll.Content = page;
-        DockPanel.SetDock(top, Dock.Top); DockPanel.SetDock(side, Dock.Left);
+        DockPanel.SetDock(top, Dock.Top); var navScroll=new ScrollViewer{Content=side,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};DockPanel.SetDock(navScroll,Dock.Left);
         DockPanel.SetDock(rail,Dock.Right);
-        Content = new DockPanel { Children = { side,rail, new DockPanel { Children = { top, scroll } } } };
+        Content = new DockPanel { Children = { navScroll,rail, new DockPanel { Children = { top, scroll } } } };
         SetupPreview();
         AllowDrop = true;
         PreviewDragOver += (_, e) => {if(e.Data.GetDataPresent("FloatSkin"))return; e.Effects = section == 1 && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
         PreviewDrop += (_, e) => {if(e.Data.GetDataPresent("FloatSkin"))return; e.Handled = true; if (section == 1 && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0) Import(files[0]); };
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && o.ToTray) Hide(); };
-        Closed += (_, _) => { if (!host.Card.IsVisible) vm.Voice.Stop(); vm.Voice.Changed -= Feedback;vm.Saved-=Saved;host.Card.EndPreview(); };
-        vm.Voice.Changed += Feedback;vm.Saved+=Saved;
+        Closed += (_, _) => { checking?.Cancel();if (!host.CardVisible&&vm.VoiceLoaded) vm.Voice.Stop();Artwork.Trim(); vm.Voice.Changed -= Feedback;vm.Saved-=Saved;vm.HistoryChanged-=OnHistoryChanged;updateHistory=null;host.EndPreview(); };
+        vm.Voice.Changed += Feedback;vm.Saved+=Saved;vm.HistoryChanged+=OnHistoryChanged;
     }
     void Saved(bool ok){if(section!=4)status.Text=ok?"已自動儲存":"無法儲存設定";}
     void Feedback(string msg) { if (section == 3) status.Text = msg != "" ? "請檢查語音包與音訊裝置" : vm.Voice.Active ? "播放中" : "變更會自動儲存"; }
     public void Navigate(int n, bool retain = false)
     {
-        var y = scroll.VerticalOffset;if(n!=6&&!(n==1&&tab==3))host.Card.EndPreview();section=n;rail.ShowIf(n==1);
+        checking?.Cancel();checking=null;updateHistory=null;
+        var y = scroll.VerticalOffset;if(n!=6&&!(n==1&&tab==3))host.EndPreview();section=n;rail.ShowIf(n==1);
         if(!retain&&o.Motion)page.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.25,1,TimeSpan.FromMilliseconds(180))); title.Text = labels[n]; nav.Children.Clear(); page.Children.Clear();
         for (int i = 0; i < labels.Length; i++)
         {
@@ -53,7 +54,7 @@ partial class SettingsWindow : Window
             nav.Children.Add(b);
         }
         status.Text = "變更會自動儲存";
-        switch (n) { case 0: General(); break; case 1: Appearance(); break; case 2: TranslationPage(); break; case 3: Speech(); break; case 4: History(); break;case 5:SystemPage();break;case 6:CardOptions();break; }
+        switch (n) { case 0: General(); break; case 1: Appearance(); break; case 2: TranslationPage(); break; case 3: Speech(); break; case 4: History(); break;case 5:SystemPage();break;case 6:CardOptions();break;case 7:OcrPage();break;case 8:KeyPage();break;case 9:About();break; }
         scroll.ScrollToVerticalOffset(retain ? y : 0);
     }
     void Save()
@@ -98,8 +99,8 @@ partial class SettingsWindow : Window
     }
     void General()
     {
-        var hot = Box(o.Hotkey); hot.IsReadOnly = true; hot.Width = 195;
-        var info = Help(host.Bound ? "點選欄位，再按下新的組合鍵。" : "快捷鍵已被占用，請改用其他組合。");
+        var hot = Box(o.Hotkey);hot.Tag="record"; hot.IsReadOnly = true; hot.Width = 195;
+        var info = Help(!o.EnabledKeys[0]?"目前已停用，在此重新指定即可啟用。":host.Bound ? "點選欄位，再按下新的組合鍵。" : "快捷鍵已被占用，請改用其他組合。");
         hot.PreviewKeyDown += (_, e) =>
         {
             e.Handled = true; var k = e.Key == Key.System ? e.SystemKey : e.Key;
@@ -199,12 +200,12 @@ partial class SettingsWindow : Window
         var list = Stack(); int take = 40;
         void Refresh()
         {
-            list.Children.Clear(); var rows = vm.Archive.Find(query.Text, stars.IsChecked == true);
-            status.Text = rows.Count + " 筆結果";
+            list.Children.Clear(); var rows = vm.Archive.Find(query.Text, stars.IsChecked == true,take+1);
+            status.Text = rows.Count>take?$"已顯示前 {take} 筆":rows.Count + " 筆結果";
             if (rows.Count == 0) list.Children.Add(Help("目前沒有符合的紀錄。"));
             foreach (var e in rows.Take(take))
             {
-                var star = Btn("", () => { vm.Archive.Mark(e.Id, !e.Star); if (vm.Row == e.Id) { vm.Star = !e.Star; vm.Refresh(); } Refresh(); }, "star", false, "切換收藏");
+                var star = Btn("", () => { vm.Archive.Mark(e.Id, !e.Star); }, "star", false, "切換收藏");
                 star.Content = Glyph("star", e.Star ? "Accent" : "Muted", e.Star);
                 var header = Line(Help(e.Time + "    " + Languages.Label(e.From) + "  →  " + Languages.Label(e.To)), Row(star, Btn("開啟", () => { vm.Restore(e); host.Card.Open(host, false); })));
                 var card = Ui.Panel(Stack(header, Label(e.Input, 13, "Muted"), Label(e.Output, 15, "Ink", true))); card.Margin = new(0, 0, 0, 9); list.Children.Add(card);
@@ -221,12 +222,11 @@ partial class SettingsWindow : Window
         void Clear(bool all)
         {
             if (MessageBox.Show(this, all ? "確定清除全部紀錄與收藏？" : "確定清除所有未收藏紀錄？", "清除紀錄", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-            vm.Archive.Clear(all); if (all || !vm.Star) { vm.Row = 0; vm.Star = false; }
-            vm.Apply(); Refresh();
+            host.CancelOcr();vm.Archive.Clear(all);
         }
         query.TextChanged += (_, _) => Refresh(); stars.Click += (_, _) => Refresh();
         Group("搜尋原文或譯文", Line(query, stars), Toggle("將翻譯紀錄儲存在本機（關閉後仍可手動收藏）", o.History, x => o.History = x),
           Row(Btn("匯出結果", Export, "folder"), Btn("清除未收藏", () => Clear(false)), Btn("全部清除", () => Clear(true))));
-        page.Children.Add(list); Refresh();
+        page.Children.Add(list);updateHistory=Refresh; Refresh();
     }
 }

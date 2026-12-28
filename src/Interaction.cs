@@ -24,7 +24,6 @@ partial class FloatWindow
     readonly Border hint=new(){CornerRadius=new(10),Padding=new(10,6,10,6),Background=Ui.Brush("#ED302F49"),IsHitTestVisible=false};
     Popup? dropHint;
     int gesture;
-    Entry? recent;
     internal Border DropHint=>hint;
     internal void Feedback(bool enter,bool valid=true){
         if(!enter){
@@ -41,7 +40,6 @@ partial class FloatWindow
         single.Tick+=(_,_)=>{single.Stop();RunGesture(0);};
         MouseDown+=(_,e)=>{if(e.ChangedButton==MouseButton.Middle){e.Handled=true;RunGesture(2);}};
         MouseWheel+=(_,e)=>{if(o.Gestures[5]!=0){e.Handled=true;RunGesture(5,Math.Sign(e.Delta));}};
-        VM.Completed+=()=>recent=new(VM.Row,"",VM.Detected,VM.To,VM.Input,VM.Output,VM.Star);
         IsVisibleChanged+=(_,_)=>{if(!IsVisible){single.Stop();Feedback(false);}};
     }
     void Press(MouseButtonEventArgs e){
@@ -64,11 +62,11 @@ partial class FloatWindow
                 try{var text=Clipboard.GetText();if(!string.IsNullOrWhiteSpace(text)){Submit(text);return;}}catch(COMException){}
                 Problem("剪貼簿沒有可讀取的文字，請重新複製。");return;
             case 3:case 4:case 5:
-                Entry? entry=recent;
-                try{entry??=VM.Archive.Find().FirstOrDefault();}
+                Entry? entry;
+                try{entry=VM.Recent();}
                 catch{Problem("無法開啟本機翻譯紀錄。");return;}
                 if(entry==null){Problem("尚無上一筆翻譯。");return;}
-                if(VM.Input!=entry.Input||VM.Output!=entry.Output||VM.Row!=entry.Id)VM.Restore(entry);
+                VM.Restore(entry);
                 Card.Open(this,false);if(action!=3)_=VM.Speak(action==4);return;
             case 6:Settings(0);return;
             case 7:o.Randomize();break;

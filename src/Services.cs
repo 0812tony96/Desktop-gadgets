@@ -32,7 +32,7 @@ static class Paths
     public static void Init()
     {
         foreach (var d in new[] { "config", "custom", "data" }) Directory.CreateDirectory(FileAt(d));
-        SQLitePCL.Batteries_V2.Init();
+
     }
 }
 partial class Skin
@@ -132,9 +132,10 @@ partial class Options
     }
 }
 record Entry(long Id, string Time, string From, string To, string Input, string Output, bool Star);
-class Archive : IDisposable
+partial class Archive : IDisposable
 {
     readonly SqliteConnection db = new(new SqliteConnectionStringBuilder { DataSource = Paths.FileAt("data/history.db"), Pooling = false }.ToString());
+    static Archive()=>SQLitePCL.Batteries_V2.Init();
     public Archive()
     {
         db.Open();
@@ -152,11 +153,11 @@ class Archive : IDisposable
         Run("INSERT INTO items(stamp,src,dst,original,result,star) VALUES($p0,$p1,$p2,$p3,$p4,$p5)", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), from, to, a, b, star);
         using var c = Cmd("SELECT last_insert_rowid()"); return (long)c.ExecuteScalar()!;
     }
-    public void Clear(bool all) => Run(all ? "DELETE FROM items" : "DELETE FROM items WHERE star=0");
-    public void Mark(long id, bool star) => Run("UPDATE items SET star=$p0 WHERE id=$p1", star, id);
-    public List<Entry> Find(string q = "", bool onlyStars = false)
+    public void Clear(bool all){Run(all ? "DELETE FROM items" : "DELETE FROM items WHERE star=0");Epoch++;Translation.Clear();Changed?.Invoke(true); }
+    public void Mark(long id, bool star){Run("UPDATE items SET star=$p0 WHERE id=$p1",star,id);Changed?.Invoke(false); }
+    public List<Entry> Find(string q = "", bool onlyStars = false,int limit=-1)
     {
-        using var c = Cmd("SELECT * FROM items WHERE (instr(lower(original),lower($p0))>0 OR instr(lower(result),lower($p0))>0) AND star>=$p1 ORDER BY id DESC", q, onlyStars ? 1 : 0);
+        using var c = Cmd("SELECT * FROM items WHERE (instr(lower(original),lower($p0))>0 OR instr(lower(result),lower($p0))>0) AND star>=$p1 ORDER BY id DESC LIMIT $p2", q, onlyStars ? 1 : 0,limit);
         using var r = c.ExecuteReader(); var items = new List<Entry>();
         while (r.Read()) items.Add(new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetBoolean(6)));
         return items;
@@ -171,7 +172,7 @@ class Archive : IDisposable
             foreach(var v in new object[]{e.Time,e.From,e.To,e.Input,e.Output,e.Star})c.Parameters.AddWithValue("$p"+i++,v);
             if(c.ExecuteNonQuery()==0&&e.Star){promote.Parameters.Clear();promote.Parameters.AddWithValue("$p0",e.Time);promote.Parameters.AddWithValue("$p1",e.Input);promote.Parameters.AddWithValue("$p2",e.Output);promote.ExecuteNonQuery();}
         }
-        commit();tx.Commit();
+        commit();tx.Commit();Changed?.Invoke(false);
     }
     public void Dispose() => db.Dispose();
 }
@@ -235,6 +236,7 @@ class Translation
 {
     static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
     static readonly Dictionary<(int,string,string,string), (long time,Result result)> cache=new();
+    internal static int CacheCount=>cache.Count;
     public static void Clear()=>cache.Clear();
     public static bool Temporary(Exception ex)=>ex is OperationCanceledException or HttpRequestException {StatusCode:null or System.Net.HttpStatusCode.RequestTimeout or System.Net.HttpStatusCode.TooManyRequests} || ex is HttpRequestException h&&(int?)h.StatusCode>=500;
     static async Task<Result> Fetch(Options o,int provider,ITranslator engine,string text,string from,string to,CancellationToken ct){
@@ -249,6 +251,7 @@ class Translation
                 ct.ThrowIfCancellationRequested();
                 if(string.IsNullOrWhiteSpace(r.Text))throw new InvalidDataException();
                 if(o.UseCache){
+                    foreach(var stale in cache.Where(x=>Environment.TickCount64-x.Value.time>=600000).Select(x=>x.Key).ToArray())cache.Remove(stale);
                     if(cache.Count>=160)cache.Remove(cache.MinBy(x=>x.Value.time).Key);
                     cache[key]=(Environment.TickCount64,r);
                 }

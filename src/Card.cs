@@ -47,6 +47,7 @@ static class Ui
     public static Border Panel(UIElement c, int p = 14) => new Border { Child = c, CornerRadius = new(12), Padding = new(p), BorderThickness = new(1) }.Res(Border.BackgroundProperty, "Panel").Res(Border.BorderBrushProperty, "Line");
     public static Dictionary<string, string> PathsMap = new()
     {
+        ["previous"]="M15 5L8 12L15 19",["next"]="M9 5L16 12L9 19",
         ["more"]="M3 12a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0 -2.5 0 M10.75 12a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0 -2.5 0 M18.5 12a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0 -2.5 0",
         ["down"]="M6 9L12 15L18 9",["expand"]="M5 14V5H14 M5 5L11 11 M19 10V19H10 M19 19L13 13",
         ["translate"]="M4 12H20 M13 5L20 12L13 19",
@@ -181,10 +182,11 @@ partial class Card : Window
         note.Margin=new(2,4,2,0);
         retry=IconButton("reload","重試翻譯",()=>_=m.Translate());
         scroll.Content=Ui.Stack(grid,Ui.Line(note,retry),lesson);
-        DockPanel.SetDock(toolbar,Dock.Bottom);DockPanel.SetDock(audio,Dock.Bottom);
-        body=new Border{Child=new DockPanel{Children={toolbar,audio,scroll}}};
+        toolbar.Height=27;toolbar.VerticalAlignment=VerticalAlignment.Top;toolSlot.Child=toolbar;
+        DockPanel.SetDock(toolSlot,Dock.Bottom);DockPanel.SetDock(audio,Dock.Bottom);DockPanel.SetDock(ribbon,Dock.Bottom);
+        body=new Border{Child=new DockPanel{Children={toolSlot,audio,ribbon,scroll}}};
         surface.Child=body;root.Children.Add(surface);Content=root;
-        InitExperience();
+        InitNavigation();InitExperience();
         PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape)Dismiss();};
         Deactivated+=(_,_)=>{
             if(!preview&&!O.Pin&&!m.Busy&&!m.Voice.Active&&!editing&&!MenuOpen()&&anchor?.IsMouseOver!=true&&vm.Output==""&&O.Seconds==0)Dismiss();
@@ -266,12 +268,12 @@ partial class Card : Window
         pause.Content=Ui.Glyph(vm.Voice.Paused?"play":"pause");
         loop.Content=Ui.Glyph("reload",O.Repeat?"Accent":"Muted");
         go.IsEnabled=!vm.Busy;go.ToolTip=vm.Output==""?"翻譯（Ctrl + Enter）":"重新翻譯";
-        RefreshSpeakers();
+        RefreshSpeakers();UpdateNavigation();
         if(lastWordSource!=vm.Input){lastWordSource=vm.Input;wordBox.Text=Study.First(vm.Input);}
         RequestLayout();
     }
     public void Open(Window anchor,bool focus){
-        preview=false;this.anchor=anchor;manual=focus;detached=null;forced=null;temporary=null;timeout.Stop();
+        preview=false;this.anchor=anchor;manual=focus;detached=null;foldOrigin=null;forced=null;temporary=null;timeout.Stop();
         bool fresh=!IsVisible||closing;closing=false;
         scroll.ScrollToTop();Render();if(!IsVisible){Opacity=0;Show();}
         Reflow();

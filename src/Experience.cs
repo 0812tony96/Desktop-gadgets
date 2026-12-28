@@ -38,6 +38,7 @@ partial class Card
     int beat;
     bool KeepTools=>keyboardUse||IsMouseOver||MenuOpen()||vm.Voice.Active||editing;
     void ShowTools(bool show){
+        Fold(!show);
         if(toolHidden==!show)return;
         toolHidden=!show;
         toolbar.IsHitTestVisible=show;
@@ -48,7 +49,7 @@ partial class Card
     }
     void RefreshToolbar(bool restart=false){
         bool enabled=!Minimal&&O.ToolbarMode!=2;
-        toolbar.ShowIf(enabled);
+        toolSlot.ShowIf(enabled);toolbar.ShowIf(enabled);Fold(enabled&&toolHidden);
         if(restart)hideTools.Stop();
         if(!enabled||O.ToolbarMode!=1||KeepTools||!IsVisible){
             hideTools.Stop();ShowTools(true);return;
@@ -188,6 +189,11 @@ partial class Card
             menu.Items.Add(new Separator());
         }
         Cmd("翻譯介面設定","gear",()=>Settings(6));
+        var recentMenu=new MenuItem{Header="最近翻譯",Icon=Ui.Glyph("clock","Muted")};
+        PopulateRecent(recentMenu);menu.Items.Add(recentMenu);
+        if(pointer){
+            Cmd("上一筆翻譯","previous",()=>MoveHistory(-1));Cmd("下一筆翻譯","next",()=>MoveHistory(1));
+        }
         Cmd("歷史紀錄與收藏","clock",()=>Settings(4));
         Choices("切換介面模式",Options.Modes,LayoutId,SwitchLayout);
         Choices("字體大小",["縮小","預設","放大"],-1,i=>{

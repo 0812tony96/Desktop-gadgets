@@ -101,7 +101,7 @@ partial class SettingsWindow{
         Group("啟動與視窗",login,Toggle("啟動時最小化至系統匣",o.StartHidden,x=>o.StartHidden=x),
             Toggle("在工作列顯示角色",o.Taskbar,x=>o.Taskbar=x),Toggle("系統匣常駐",o.Resident,x=>o.Resident=x),
             Toggle("貼齊邊緣後自動半隱藏",o.Peek,x=>o.Peek=x),
-            Help("按 Ctrl + Alt + H 暫時隱藏或顯示角色。隱藏時會保留系統匣入口。螢幕配置改變時自動記住各配置的位置。"));
+            Help("可在快捷鍵中心設定暫時隱藏或顯示角色的按鍵。隱藏時會保留系統匣入口。螢幕配置改變時自動記住各配置的位置。"));
         Group("設定與本機資料",Wrap(Btn("匯出設定",()=>SaveData(false),"folder"),Btn("匯入設定",()=>LoadData(false),"folder"),
             Btn("備份本機資料",()=>SaveData(true),"folder"),Btn("還原本機資料",()=>LoadData(true),"reload")),
             Help("設定檔不含金鑰、區域或備用授權。完整備份另含造型圖片及明文紀錄，請妥善保管。還原會合併歷史紀錄。"),
@@ -126,10 +126,9 @@ partial class SettingsWindow{
     }
     void Install(Options prefs,Entry[]? entries){
         vm.Invalidate();var prior=new Options();prior.Assign(o);
-        prefs.Hotkey=prior.Hotkey==prefs.Hotkey?prior.Hotkey:host.Rebind(prefs.Hotkey)?prefs.Hotkey:prior.Hotkey;
         try{
-            o.Assign(prefs);if(entries!=null)vm.Archive.Merge(entries,o.Save);else o.Save();
-        }catch{o.Assign(prior);host.Rebind(prior.Hotkey);o.Save();throw;}
+            o.Assign(prefs);host.BindAll();if(entries!=null)vm.Archive.Merge(entries,o.Save);else o.Save();
+        }catch{o.Assign(prior);host.BindAll();o.Save();throw;}
         vm.From=o.From;vm.To=o.To;vm.Invalidate();Translation.Clear();ResetTrack();Save();Navigate(5);status.Text="已套用";
     }
 }

@@ -64,6 +64,7 @@ partial class Options
             if(CardOpacity==94)CardOpacity=100;
             if(Font==17)Font=16;
         }
+        ValidateKeys();
         InterfaceVersion=1;
         Gap=Math.Min(Gap,50);
         if(ToolbarMode is <0 or >2||TinyMax is <120 or >640||TailSize is <3 or >18||
@@ -91,6 +92,9 @@ partial class SettingsWindow
         }
         var options=new List<FrameworkElement>{buttonRow,
             Choose("智慧隱藏工具列",["永遠顯示","滑鼠移入時顯示","完全隱藏次要工具列"],o.ToolbarMode,x=>o.ToolbarMode=x),
+            Choose("移出後的高度",["固定高度","智慧收合"],o.FoldToolbar?1:0,i=>o.FoldToolbar=i==1),
+            Toggle("顯示歷史導覽按鈕與位置",o.HistoryBar,x=>o.HistoryBar=x),
+            Help("使用滑鼠移入顯示時可選智慧收合。釘選、固定位置及手動高度會維持原尺寸。"),
             Choose("卡片樣式",["極簡圓角卡片","對話泡泡","純文字迷你卡片"],o.Bubble?1:o.Plain?2:0,x=>{o.Bubble=x==1;o.Plain=x==2;}),
             Toggle("顯示對話泡泡尾巴",o.TailEnabled,x=>o.TailEnabled=x),
             Scale("尾巴大小",o.TailSize,3,18,1,x=>o.TailSize=x," px")};

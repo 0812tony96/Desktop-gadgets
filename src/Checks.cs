@@ -62,6 +62,8 @@ static partial class Checks
         var m = new TranslatorViewModel(); var o = m.O;
         if (repeat&&File.Exists(Paths.FileAt("compact-v3.txt"))) Check(o.Width == 424 && o.Secret() == "qa-local-only" && m.Archive.Find("Good morning", true).Count > 0, "reopen settings + DPAPI + SQLite favorite from previous process");
         if(repeat&&File.Exists(Paths.FileAt("compact-v3.txt")))Check(o.Dimensions.TryGetValue(3,out var remembered)&&remembered.Width==320&&remembered.Height==284&&!remembered.Automatic,"manual dimensions persisted across processes");
+        if(repeat&&File.Exists(Paths.FileAt("cleanup-v5.txt")))
+            Check(m.Archive.Find("private sample").Count==0&&m.Archive.Find("A walk by the river").Count==0&&m.Recent()?.Input!="private sample","deleted and disabled-history data stay absent on restart");
         m.Archive.Clear(true); o.Selected = 0; o.Width = 424; o.Encrypt("qa-local-only"); o.Volume = 8; o.Pin = true; o.Save();
         Check(!File.ReadAllText(Paths.FileAt("config/settings.json")).Contains("qa-local-only") && Options.Load().Secret() == "qa-local-only", "DPAPI/JSON roundtrip");
         o.Hotkey = "Ctrl+Alt+F9"; var w = new FloatWindow(m, true); w.Show(); await Task.Delay(300);
@@ -151,7 +153,9 @@ static partial class Checks
         await V2(w);
         await CompactTests(w);
         await ExperienceTests(w,true);
+        await NewTests(w);
         o.Save(); w.Finish();File.WriteAllText(Paths.FileAt("compact-v3.txt"),"1");
+        File.WriteAllText(Paths.FileAt("cleanup-v5.txt"),"1");
         Log("DONE");
         if (File.ReadAllLines(Report).Any(s => s.StartsWith("FAIL"))) throw new Exception("Regression failed");
     }

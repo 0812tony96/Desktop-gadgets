@@ -8,13 +8,15 @@ class App : Application
     {
         if(args.SequenceEqual(new[]{"--test-payload"}))return Checks.Payload();
         bool interactive=args.Contains("--interactive-test");
+        bool feature=args.Contains("--feature-test");
         bool quick=args.Contains("--layout-test");
+        bool bench=args.Contains("--measure");
         bool sample=args.Contains("--idle-test");
-        bool test = sample||quick||args.Contains("--self-test"), smoke = args.Contains("--smoke-test");
-        using var mutex = new Mutex(true, @"Local\FloatTranslate.cxu49" + (sample?".profile":test ? ".check" : interactive?".interactive":""), out bool first);
+        bool test = feature||bench||sample||quick||args.Contains("--self-test"), smoke = args.Contains("--smoke-test");
+        using var mutex = new Mutex(true, @"Local\FloatTranslate.cxu49" + (bench?".measure":sample?".profile":test ? ".check" : interactive?".interactive":""), out bool first);
         if (!first) return 2;
         if(interactive)Paths.Root=Path.Combine(Paths.Root,"build","interactive");
-        if (test || smoke) Paths.Root = Path.Combine(Paths.Root, "build", sample?"idle":quick?"layout":test ? "qa" : "smoke");
+        if (test || smoke) Paths.Root = Path.Combine(Paths.Root, "build", feature?"feature":bench?(args.Contains("--endurance")?"endurance":args.Contains("--ten-minutes")?"ten":"measure"):sample?"idle":quick?"layout":test ? "qa" : "smoke");
         var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         try
         {
@@ -24,7 +26,7 @@ class App : Application
                 app.Startup += async (_, _) =>
                 {
                     int code = 0;
-                    try { if(sample)await Checks.Idle();else if(quick)await Checks.LayoutOnly();else await Checks.Run(); }
+                    try { if(feature)await Checks.Features();else if(bench)await MeasureRun.Execute(args);else if(sample)await Checks.Idle();else if(quick)await Checks.LayoutOnly();else await Checks.Run(); }
                     catch (Exception ex) { File.AppendAllText(Paths.FileAt("report.txt"), "\nFATAL " + ex); code = 1; }
                     Exiting = true; app.Shutdown(code);
                 };
